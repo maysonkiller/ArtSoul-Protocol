@@ -129,19 +129,66 @@ async function loadMetadata(metadataUri) {
 // successful read stays valid for the lifetime of the instance.
 const metadataCache = new Map();
 const METADATA_CACHE_MAX = 500;
+const metadataPending = new Map();
+const METADATA_CONCURRENCY = 8;
+const METADATA_QUEUE_MAX = 400;
+const METADATA_QUEUE_WAIT_MS = 5000;
+const metadataQueue = [];
+let metadataActive = 0;
+
+function metadataBusy() {
+  return Object.assign(new Error('Artwork metadata is temporarily busy. Please retry.'), {
+    code: 'ARTWORKS_UNAVAILABLE', statusCode: 503
+  });
+}
+
+function drainMetadataQueue() {
+  while (metadataActive < METADATA_CONCURRENCY && metadataQueue.length) {
+    const job = metadataQueue.shift();
+    clearTimeout(job.timer);
+    metadataActive += 1;
+    Promise.resolve().then(() => loadMetadata(job.uri)).then(job.resolve, job.reject).finally(() => {
+      metadataActive -= 1;
+      drainMetadataQueue();
+    });
+  }
+}
+
+function queueMetadataRead(uri) {
+  if (metadataQueue.length >= METADATA_QUEUE_MAX) return Promise.reject(metadataBusy());
+  return new Promise((resolve, reject) => {
+    const job = { uri, resolve, reject, timer: null };
+    job.timer = setTimeout(() => {
+      const index = metadataQueue.indexOf(job);
+      if (index !== -1) {
+        metadataQueue.splice(index, 1);
+        reject(metadataBusy());
+      }
+    }, METADATA_QUEUE_WAIT_MS);
+    metadataQueue.push(job);
+    drainMetadataQueue();
+  });
+}
 
 async function loadMetadataCached(metadataUri) {
   const key = normalizeText(metadataUri);
-  if (key && metadataCache.has(key)) return metadataCache.get(key);
+  if (!key) return {};
+  if (metadataCache.has(key)) return metadataCache.get(key);
+  if (metadataPending.has(key)) return metadataPending.get(key);
 
-  const metadata = await loadMetadata(metadataUri);
-  if (key && metadata && Object.keys(metadata).length > 0) {
-    if (metadataCache.size >= METADATA_CACHE_MAX) {
-      metadataCache.delete(metadataCache.keys().next().value);
+  const pending = queueMetadataRead(key).then(metadata => {
+    if (metadata && Object.keys(metadata).length > 0) {
+      if (metadataCache.size >= METADATA_CACHE_MAX) {
+        metadataCache.delete(metadataCache.keys().next().value);
+      }
+      metadataCache.set(key, metadata);
     }
-    metadataCache.set(key, metadata);
-  }
-  return metadata;
+    return metadata;
+  }).finally(() => {
+    if (metadataPending.get(key) === pending) metadataPending.delete(key);
+  });
+  metadataPending.set(key, pending);
+  return pending;
 }
 
 async function loadFeedMetadata(artworks) {
@@ -581,6 +628,33 @@ function ownershipProjection(artwork, maps) {
     ownershipStatus: qualified ? (artwork.minted ? proof?.verified ? 'verified' : 'unavailable' : 'not_minted') : null };
 }
 
+function publicMetadataFields(artwork, metadata) {
+  const artworkId = protocolId(artwork.artwork_id);
+  const mediaType = getMediaType(metadata);
+  const rawMediaUrl = getMediaUrl(metadata, mediaType);
+  const mediaUrl = toHttpUri(rawMediaUrl) || rawMediaUrl;
+  const rawPosterUrl = getPosterUrl(metadata, rawMediaUrl);
+  const posterUrl = toHttpUri(rawPosterUrl) || rawPosterUrl;
+  const guidance = getAIValueGuidance(metadata);
+  const noGuidanceRecorded = Object.keys(metadata).length > 0 &&
+    metadata.ai_value_guidance == null && metadata.properties?.ai_value_guidance == null;
+  return {
+    title: normalizeText(metadata.name || metadata.title) || `Artwork #${artworkId}`,
+    description: normalizeText(metadata.description) || 'Protocol-backed ArtSoul testnet artwork.',
+    media_url: mediaUrl,
+    file_url: mediaUrl,
+    animation_url: ['video', 'audio'].includes(mediaType) ? mediaUrl : null,
+    image: posterUrl || (['image', 'gif'].includes(mediaType) ? mediaUrl : null),
+    image_url: posterUrl || null,
+    poster_url: posterUrl || null,
+    media_type: mediaType,
+    file_type: mediaType,
+    ai_guidance: guidance,
+    ai_guidance_status: guidance ? 'recorded' : noGuidanceRecorded ? 'not_recorded' : 'unavailable',
+    published_creator_value: publishedCreatorValue(metadata)
+  };
+}
+
 async function toPublicCard(artwork, maps, preloadedMetadata) {
   const { chain, artworkId, auction, tokenId, resale, auctionWinnerAddress, currentOwnerAddress, ownershipAddresses, ownershipStatus } = ownershipProjection(artwork, maps);
   const floor = maps.floors.get(keyFor(chain, artworkId));
@@ -593,14 +667,7 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
   const metadata = preloadedMetadata === undefined
     ? await loadMetadataCached(artwork.metadata_uri)
     : preloadedMetadata;
-  const mediaType = getMediaType(metadata);
-  const rawMediaUrl = getMediaUrl(metadata, mediaType);
-  const mediaUrl = toHttpUri(rawMediaUrl) || rawMediaUrl;
-  const rawPosterUrl = getPosterUrl(metadata, rawMediaUrl);
-  const posterUrl = toHttpUri(rawPosterUrl) || rawPosterUrl;
   const status = statusFromProjection(artwork, auction, resale);
-  const title = normalizeText(metadata.name || metadata.title) || `Artwork #${artworkId}`;
-  const description = normalizeText(metadata.description) || 'Protocol-backed ArtSoul testnet artwork.';
   // The artwork row and the bounded history page are read independently.
   const canonicalFloor = toNumber(artwork.last_updated_block) > toNumber(floor?.block_number)
     ? weiToEth(artwork.canonical_floor, floor?.floor_price, auction?.final_price)
@@ -610,10 +677,6 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
   const salePrice = resale?.active ? resale.price : 0;
   const creatorIdentity = maps.publicIdentities?.get(normalizeText(artwork.creator).toLowerCase());
   const frameKind = ownershipStatus === 'verified' && maps.artworkAuraKinds.get(artworkId);
-  const guidance = getAIValueGuidance(metadata);
-  const noGuidanceRecorded = Object.keys(metadata).length > 0 &&
-    metadata.ai_value_guidance == null && metadata.properties?.ai_value_guidance == null;
-
   return {
     id: `v41:${chain}:${artworkId}`,
     source: 'v41_projection',
@@ -623,8 +686,7 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
     blockchain_id: artworkId,
     auction_id: protocolId(auction?.auction_id) || protocolId(artwork.active_auction_id),
     token_id: tokenId,
-    title,
-    description,
+    ...publicMetadataFields(artwork, metadata),
     creator: artwork.creator,
     creator_id: artwork.creator,
     creator_name: creatorIdentity?.username || null,
@@ -635,17 +697,6 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
         ownership_profiles: Object.fromEntries(ownershipAddresses.map(address => [address, maps.publicIdentities.get(address) ?? null]))
       } : {})
     } : {}),
-    media_url: mediaUrl,
-    file_url: mediaUrl,
-    animation_url: ['video', 'audio'].includes(mediaType) ? mediaUrl : null,
-    image: posterUrl || (['image', 'gif'].includes(mediaType) ? mediaUrl : null),
-    image_url: posterUrl || null,
-    poster_url: posterUrl || null,
-    media_type: mediaType,
-    file_type: mediaType,
-    ai_guidance: guidance,
-    ai_guidance_status: guidance ? 'recorded' : noGuidanceRecorded ? 'not_recorded' : 'unavailable',
-    published_creator_value: publishedCreatorValue(metadata),
     metadata_uri: artwork.metadata_uri,
     status,
     current_bid: currentBid,
@@ -790,7 +841,7 @@ async function projectTableData(tableData, warnings, publicMetrics = null, prelo
   // together removes one serial network round trip from a cold projection.
   let [publicIdentities, metadataRows, artworkAuraKinds] = await Promise.all([
     preload.publicIdentities ?? publicIdentitiesByAddress(tableData.v41_artworks.map(artwork => artwork.creator), warnings),
-    preload.metadataRows ?? Promise.all(
+    preload.deferMetadata ? tableData.v41_artworks.map(() => ({})) : preload.metadataRows ?? Promise.all(
       tableData.v41_artworks.map(artwork => loadMetadataCached(artwork.metadata_uri))
     ),
     readArtworkAuraKinds(tableData.v41_artworks, ownership)
@@ -830,7 +881,8 @@ async function projectTableData(tableData, warnings, publicMetrics = null, prelo
   // The consuming entry point rechecks after its final asynchronous read.
   // Repeating the full proof here adds a database batch per 20 artworks without
   // protecting the later visibility, staff-access or response boundary.
-  return { cards, bids: maps.bids, diagnostics, warnings, publicMetrics, ownership };
+  return { cards, bids: maps.bids, diagnostics, warnings, publicMetrics, ownership,
+    deferredMetadata: preload.deferMetadata ? new Map() : null };
 }
 
 async function buildDirectProjectionSnapshot({ chain, artworkId }, initialBoundary) {
@@ -977,16 +1029,14 @@ async function buildProjectionSnapshot() {
       `&chain_id=${chainFilter}&order=last_updated_block.desc&limit=200`,
     warnings
   );
-  // Metadata and public creator profiles only depend on the artwork rows, not
-  // on bids, settlements or metrics. Keep all lifecycle reads in the final gate.
+  // Do not hydrate media before lifecycle, visibility and response selection.
+  // The cheap snapshot is reusable across different list filters and limits.
   const preload = {
     ownershipBoundary,
-    metadataRows: artworksPromise.then(loadFeedMetadata),
+    deferMetadata: true,
     publicIdentities: artworksPromise.then(rows => publicIdentitiesByAddress(rows.map(artwork => artwork.creator), warnings))
   };
-  // Consume possible early rejections while the lifecycle queries are pending;
-  // projectTableData still receives the original promises and their failures.
-  preload.metadataRows.catch(() => {});
+  // Consume possible early rejection while the lifecycle queries are pending.
   preload.publicIdentities.catch(() => {});
   const [
     v41Artworks,
@@ -1219,7 +1269,7 @@ export default async function handler(req, res) {
     const response = await readWithNftOwnershipRetry(async () => {
     const requestQuery = req.query || {};
     const directLookup = parseDirectLookup(requestQuery);
-    const { cards, bids, diagnostics, warnings, publicMetrics, ownership } = directLookup
+    const { cards, bids, diagnostics, warnings, publicMetrics, ownership, deferredMetadata } = directLookup
       ? await getDirectProjectionSnapshot(directLookup, requestQuery.fresh === '1')
       : await getProjectionSnapshot();
     // A failed source read is not an empty catalogue. In particular, quota
@@ -1244,7 +1294,27 @@ export default async function handler(req, res) {
       throw Object.assign(new Error('The complete collection is temporarily unavailable. Please retry.'), { code: 'NFT_OWNERSHIP_UNAVAILABLE', statusCode: 503 });
     }
     let filteredCards = filterCards(visibleCards, requestQuery);
+    let hydratedNow = false;
+    if (deferredMetadata) {
+      const missing = filteredCards.filter(card => !deferredMetadata.has(card.id));
+      if (missing.length) {
+        const metadata = await loadFeedMetadata(missing);
+        missing.forEach((card, index) => deferredMetadata.set(card.id, metadata[index]));
+        hydratedNow = true;
+      }
+      filteredCards = filteredCards.map(card => ({ ...card, ...publicMetadataFields(card, deferredMetadata.get(card.id)) }));
+    }
     if (process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true') filteredCards = await withCatalogMintOrigins(filteredCards);
+    // Visibility may change while a cold page is hydrating. A failed or late
+    // hide read must never publish the hydrated history/card to a public viewer.
+    if (deferredMetadata && (hydratedNow || process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true')) {
+      const latestVisibility = moderationVisibilityByArtwork(await readPageVisibility(cards));
+      const lateHidden = cards.filter(card => latestVisibility.get(keyFor(card.chain_id, card.artwork_id))?.hidden === true);
+      const blocked = new Set(lateHidden.map(card => card.id));
+      for (const id of blocked) if (!suppressedArtworkIds.includes(id)) suppressedArtworkIds.push(id);
+      // A late restore is left for the next read, and late hide wins now.
+      filteredCards = filteredCards.filter(card => !blocked.has(card.id));
+    }
     const data = isDirectArtworkLookup
       ? filteredCards.map(card => ({
           ...card,
