@@ -4,7 +4,6 @@ import { readNftOwnershipBoundary, readNftHistory, recheckNftOwnership, readWith
 
 const PUBLIC_CHAIN_IDS = new Set([84532, 11155111]);
 const MAX_ROWS_PER_SOURCE = 200;
-const CACHE_SECONDS = 30;
 
 function normalizeText(value) {
   return String(value ?? '').trim();
@@ -168,6 +167,31 @@ async function readRows(path) {
   return Array.isArray(rows) ? rows : [];
 }
 
+// A missing moderation row is the normal visible state; an invalid response is not.
+async function readProvenanceVisibility(chainId, artworkId) {
+  try {
+    const rows = await supabaseRest(
+      'artwork_moderation_visibility?select=chain_id,artwork_id::text,hidden&' +
+      `chain_id=eq.${chainId}&artwork_id=eq.${artworkId}&limit=2`
+    );
+    if (!Array.isArray(rows) || rows.length > 1 || rows.some(row =>
+      !row || ![chainId, String(chainId)].includes(row.chain_id) ||
+      row.artwork_id !== artworkId || typeof row.hidden !== 'boolean')) {
+      throw new Error('Invalid provenance visibility');
+    }
+    return rows[0]?.hidden === true;
+  } catch {
+    throw Object.assign(new Error('Artwork visibility is temporarily unavailable. Please retry.'), {
+      code: 'ARTWORKS_UNAVAILABLE', statusCode: 503
+    });
+  }
+}
+
+async function mayReadProvenance(req, hidden) {
+  if (!hidden) return true;
+  return (await getModerationAccess(req)).canModerate === true;
+}
+
 async function historyPage(path) {
   const ordered = path + '&order=block_number.asc,log_index.asc';
   const { data: rows, contentRange } = await supabaseRest(ordered + `&limit=${MAX_ROWS_PER_SOURCE + 1}`, {
@@ -191,6 +215,8 @@ async function historyPage(path) {
 }
 
 export default async function handler(req, res) {
+  // Visibility may change at any time. Never reuse a previous public response.
+  res.setHeader('Cache-Control', 'private, no-store');
   if (!allowMethods(req, res, ['GET'])) return;
 
   try {
@@ -213,15 +239,12 @@ export default async function handler(req, res) {
     if (scoped && (ownershipBoundary?.config.coreAddress !== core || ownershipBoundary?.config.nftAddress !== nft)) {
       return { statusCode: 404, cacheControl: 'private, no-store', body: { error: 'ARTWORK_NOT_FOUND' } };
     }
-    const [artworkRows, moderationRows] = await Promise.all([
+    const [artworkRows, hidden] = await Promise.all([
       readRows(
         'v41_artworks?select=chain_id,artwork_id::text,creator,minted,token_id::text,block_number,transaction_hash,log_index,indexed_at' +
         `&chain_id=${chainFilter}&artwork_id=${artworkFilter}&limit=1`
       ),
-      readRows(
-        'artwork_moderation_visibility?select=hidden&' +
-        `chain_id=${chainFilter}&artwork_id=${artworkFilter}&limit=1`
-      )
+      readProvenanceVisibility(chainId, artworkId)
     ]);
 
     const artwork = artworkRows[0] || null;
@@ -229,12 +252,8 @@ export default async function handler(req, res) {
       return { statusCode: 404, body: { error: 'ARTWORK_NOT_FOUND' } };
     }
 
-    const hidden = moderationRows[0]?.hidden === true;
-    if (hidden) {
-      const access = await getModerationAccess(req);
-      if (!access.canModerate) {
-        return { statusCode: 404, body: { error: 'ARTWORK_UNAVAILABLE' } };
-      }
+    if (!await mayReadProvenance(req, hidden)) {
+      return { statusCode: 404, body: { error: 'ARTWORK_UNAVAILABLE' } };
     }
 
     const history = ownershipBoundary ? await readNftHistory(artwork, ownershipBoundary) : null;
@@ -246,6 +265,10 @@ export default async function handler(req, res) {
       const truncatedSources = [];
       if (!history.lifecycle_complete) truncatedSources.push('lifecycle');
       if (artwork.minted && !history.complete) truncatedSources.push('transfers');
+      // A hide or an indeterminate decision during history hydration must not publish the timeline.
+      if (!await mayReadProvenance(req, await readProvenanceVisibility(chainId, artworkId))) {
+        return { statusCode: 404, body: { error: 'ARTWORK_UNAVAILABLE' } };
+      }
       await recheckNftOwnership(history);
       return { statusCode: 200, cacheControl: 'private, no-store', body: {
         success: true, source: 'v41_provenance_projection', chain_id: chainId, artwork_id: artworkId,
@@ -326,11 +349,12 @@ export default async function handler(req, res) {
     const truncatedSources = Object.entries({ auctions, endings, settlements, resales: resaleHistory, listings: listingEvents })
       .filter(([, page]) => page.more)
       .map(([source]) => source);
+    if (!await mayReadProvenance(req, await readProvenanceVisibility(chainId, artworkId))) {
+      return { statusCode: 404, body: { error: 'ARTWORK_UNAVAILABLE' } };
+    }
     if (chainId === 84532) await recheckNftOwnership(ownershipBoundary);
 
-    const cacheControl = hidden
-      ? 'private, no-store'
-      : `public, s-maxage=${CACHE_SECONDS}, stale-while-revalidate=${CACHE_SECONDS * 4}`;
+    const cacheControl = 'private, no-store';
     return { statusCode: 200, cacheControl, body: {
       success: true,
       source: 'v41_provenance_projection',

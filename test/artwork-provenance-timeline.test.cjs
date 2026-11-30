@@ -151,7 +151,7 @@ async function withSupabaseFixtures(fixtures, callback, { maxRows = Infinity, se
     requests.push({ table, search: parsed.search, prefer: options.headers.Prefer });
     const fixture = fixtures[table];
     const matches = typeof fixture === 'function' ? fixture(parsed.searchParams) : fixture || [];
-    if (table.startsWith('rpc/')) return jsonResponse(matches);
+    if (table.startsWith('rpc/') || !Array.isArray(matches)) return jsonResponse(matches);
     const offset = Number(parsed.searchParams.get('offset') || '0');
     const limit = Math.min(maxRows, Number(parsed.searchParams.get('limit') || Infinity));
     const rows = matches.slice(offset, offset + limit);
@@ -192,7 +192,7 @@ test('provenance endpoint returns a chain-scoped chronological lifecycle and can
       ]
     );
     assert.equal(res.body.complete, true);
-    assert.match(res.headers['cache-control'], /^public,/);
+    assert.equal(res.headers['cache-control'], 'private, no-store');
     assert.equal(requests.filter(row => row.table === 'v41_settlements').length, 1);
     assert.equal(requests.filter(row => row.table === 'v41_resale_history').length, 1);
 
@@ -257,7 +257,7 @@ test('an explicit provenance issuer requires a matching verified history', async
     assert.equal(res.body.events.at(-1).final_price, '1.000000000000000001');
     assert.equal(res.body.roles.first_collector_address, FIRST_COLLECTOR);
     assert.equal(res.headers['cache-control'], 'private, no-store');
-    fixtures.artwork_moderation_visibility = [{ hidden: true }];
+    fixtures.artwork_moderation_visibility = [{ chain_id: 84532, artwork_id: '1', hidden: true }];
     const beforeHiddenRead = requests.length;
     assert.equal((await request({ core_address: core, nft_address: nft })).statusCode, 404);
     assert.ok(!requests.slice(beforeHiddenRead).some(row => row.table === 'rpc/read_verified_nft_history'));
@@ -447,7 +447,7 @@ test('hidden artwork provenance is suppressed before lifecycle queries for publi
   const { default: handler } = await import('../src/api/routes/public/artwork-provenance.js');
   const fixtures = {
     ...visibleFixtures,
-    artwork_moderation_visibility: [{ hidden: true }]
+    artwork_moderation_visibility: [{ chain_id: 84532, artwork_id: '77', hidden: true }]
   };
 
   await withSupabaseFixtures(fixtures, async requests => {
@@ -462,6 +462,54 @@ test('hidden artwork provenance is suppressed before lifecycle queries for publi
       'hidden history is not fetched for a public viewer'
     );
   });
+});
+
+test('provenance fails closed on malformed or wrong-scope moderation data before history reads', async () => {
+  const { default: handler } = await import('../src/api/routes/public/artwork-provenance.js');
+  for (const chain of [84532, 11155111]) {
+    const valid = { chain_id: chain, artwork_id: '77', hidden: false };
+    for (const malformed of [null, {}, 'invalid', [null], [{hidden: false}],
+      [{...valid, hidden: 'true'}], [{...valid, chain_id: chain === 84532 ? 11155111 : 84532}],
+      [{...valid, artwork_id: '78'}], [valid, {...valid, hidden: true}]]) {
+      const fixtures = { ...visibleFixtures,
+        v41_artworks: [{ ...visibleFixtures.v41_artworks[0], chain_id: chain }],
+        artwork_moderation_visibility: () => malformed };
+      await withSupabaseFixtures(fixtures, async requests => {
+        const res = apiResponse();
+        await handler({method: 'GET', query: {chain_id: String(chain), artwork_id: '77'}, headers: {}}, res);
+        assert.equal(res.statusCode, 503);
+        assert.equal(res.body.error, 'ARTWORKS_UNAVAILABLE');
+        assert.equal(res.body.events, undefined);
+        assert.equal(res.headers['cache-control'], 'private, no-store');
+        assert.deepEqual(requests.map(r => r.table).sort(), ['artwork_moderation_visibility', 'v41_artworks']);
+      });
+    }
+  }
+});
+
+test('visible, hidden and restored provenance is never shared-cacheable; a late hide wins', async () => {
+  const { default: handler } = await import('../src/api/routes/public/artwork-provenance.js');
+  for (const chain of [84532, 11155111]) {
+    let mode = 'visible', reads = 0;
+    const fixtures = { ...visibleFixtures,
+      v41_artworks: [{ ...visibleFixtures.v41_artworks[0], chain_id: chain }],
+      artwork_moderation_visibility: () => {
+        reads++;
+        return [{chain_id: chain, artwork_id: '77', hidden: mode === 'hidden' || (mode === 'late-hide' && reads > 1)}];
+      }
+    };
+    await withSupabaseFixtures(fixtures, async () => {
+      for (const [next, expected] of [['visible', 200], ['hidden', 404], ['visible', 200], ['late-hide', 404]]) {
+        mode = next; reads = 0;
+        const res = apiResponse();
+        await handler({method: 'GET', query: {chain_id: String(chain), artwork_id: '77'}, headers: {}}, res);
+        assert.equal(res.statusCode, expected);
+        assert.equal(res.headers['cache-control'], 'private, no-store');
+        assert.equal(Array.isArray(res.body.events), expected === 200);
+        assert.equal(reads, next === 'hidden' ? 1 : 2);
+      }
+    });
+  }
 });
 
 test('auction endings start before a slow resale read completes without publishing partial history', async () => {
