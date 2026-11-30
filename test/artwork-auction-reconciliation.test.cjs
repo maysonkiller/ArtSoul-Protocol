@@ -920,6 +920,77 @@ test('bid history reuses exact role profiles, including confirmed absence', asyn
   assert.equal(rendered[CREATOR], null);
 });
 
+test('incremental polling drains 250 ordered unread bids with no duplicate or skipped log coordinates', async () => {
+  const seed = {bidder: BIDDER, block_number: 1, log_index: 0, transaction_hash: 'seed'};
+  const events = Array.from({length: 250}, (_, i) => ({bidder: BIDDER,
+    block_number: 2 + Math.floor(i / 2), log_index: i % 2, transaction_hash: 'bid-' + i,
+    bid_amount: '1.000000000000000001'}));
+  const requests = [];
+  const {page: api, state} = page({getLiveAuctionActivity: async options => {
+    requests.push([options.after_block, options.after_log]);
+    const remaining = events.filter(b => b.block_number > options.after_block ||
+      (b.block_number === options.after_block && b.log_index > options.after_log));
+    const rows = remaining.slice(0, 100).reverse();
+    return {bids: rows, has_more: rows.length === 100,
+      auction: projection({current_bid: '1.000000000000000001', highest_bid: '1.000000000000000001', current_bidder: BIDDER})};
+  }});
+  await api.applyLiveAuctionProjection(projection({bids: [seed]}));
+  await api.refreshLiveBidActivity();
+  assert.deepEqual(requests, [[1,0],[51,1],[101,1]]);
+  assert.deepEqual(plain(state.bidActivity.map(b => b.transaction_hash)), [...events].reverse().map(b => b.transaction_hash).concat('seed'));
+  assert.equal(state.auction.highestBid, '1.000000000000000001');
+  assert.deepEqual(plain(api.bidCursorRef.current), {block:126, log:1});
+  await api.refreshLiveBidActivity();
+  assert.equal(state.bidActivity.length, 251);
+});
+
+test('incremental catch-up retains progress on failure, bounds each poll and labels the retained history', async () => {
+  const seed = {bidder: BIDDER, block_number: 1, log_index: 0, transaction_hash: 'seed'};
+  const events = Array.from({length: 650}, (_, i) => ({bidder: BIDDER,
+    block_number: i + 2, log_index: 0, transaction_hash: 'bid-' + i}));
+  let requests = 0, fail = true;
+  const {page: api, state} = page({getLiveAuctionActivity: async options => {
+    requests++;
+    if (fail && requests === 2) throw Error('fixture outage');
+    const rows = events.filter(b => b.block_number > options.after_block).slice(0, 100).reverse();
+    return {bids: rows, has_more: rows.length === 100};
+  }});
+  await api.applyLiveAuctionProjection(projection({bids:[seed]}));
+  await api.refreshLiveBidActivity();
+  assert.equal(state.bidActivity.length,101);
+  assert.equal(api.bidCursorRef.current.block,101);
+  assert.equal(api.bidPollInFlightRef.current,false);
+  fail=false;
+  await api.refreshLiveBidActivity();
+  assert.equal(requests,6,'at most four pages per poll');
+  assert.equal(api.bidCursorRef.current.block,501);
+  assert.equal(state.bidActivity.length,500);
+  await api.refreshLiveBidActivity();
+  assert.equal(api.bidCursorRef.current.block,651);
+  assert.deepEqual(plain(state.bidActivity.map(b => b.block_number)), Array.from({length:500},(_,i)=>651-i));
+  assert.match(source, /bidActivity\.length.*'bids'} shown/);
+});
+
+test('navigation during the second catch-up page discards the stale response', async () => {
+  const later = deferred();
+  let calls = 0;
+  const {page: api, state} = page({getLiveAuctionActivity: async () => {
+    calls++;
+    if (calls === 1) return {bids:[{bidder:BIDDER,block_number:2,log_index:0,transaction_hash:'first'}],has_more:true};
+    return later.promise;
+  }});
+  await api.applyLiveAuctionProjection(projection({bids:[{bidder:BIDDER,block_number:1,log_index:0,transaction_hash:'seed'}]}));
+  const polling = api.refreshLiveBidActivity();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2, 'the second request is pending');
+  api.artworkLoadSequenceRef.current++;
+  later.resolve({bids:[{bidder:BIDDER,block_number:3,log_index:0,transaction_hash:'late'}],has_more:false});
+  await polling;
+  assert.equal(state.bidActivity.length,2);
+  assert.equal(api.bidCursorRef.current.block,2);
+  assert.equal(api.bidPollInFlightRef.current,false);
+});
+
 test('a new auction resets its bid cursor and ignores a late live response from the previous auction', async () => {
   const delayed = deferred();
   const requests = [];

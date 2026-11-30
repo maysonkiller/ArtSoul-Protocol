@@ -1256,7 +1256,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         const logDelta = Number(right.log_index || 0) - Number(left.log_index || 0);
                         if (logDelta) return logDelta;
                         return normalizeTimestampMs(right.indexed_at) - normalizeTimestampMs(left.indexed_at);
-                    })
+                    }).slice(0, 500)
                     : [];
                 advanceBidCursor(nextBids);
                 setBidActivity(nextBids);
@@ -1276,27 +1276,42 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 const identity = liveAuctionIdentityRef.current;
                 const generation = artworkLoadSequenceRef.current;
                 try {
-                    const cursor = bidCursorRef.current;
-                    const live = await window.ArtSoulDB.getLiveAuctionActivity({
-                        chain_id: artwork?.chain_id,
-                        auction_id: auctionActionId,
-                        after_block: cursor ? cursor.block : undefined,
-                        after_log: cursor ? cursor.log : undefined
-                    });
-                    if (!live || identity !== liveAuctionIdentityRef.current || generation !== artworkLoadSequenceRef.current) return;
-
-                    const newBids = Array.isArray(live.bids) ? live.bids : [];
-                    if (newBids.length > 0) {
-                        advanceBidCursor(newBids);
-                        setBidActivity(current => {
-                            const seen = new Set(current.map(bidIdentity));
-                            return [...newBids.filter(bid => !seen.has(bidIdentity(bid))), ...current];
+                    // Drain contiguous pages, but bound work and keep only the
+                    // newest 500 displayed rows. The normal poll resumes catch-up.
+                    for (let page = 0; page < 4; page += 1) {
+                        if (identity !== liveAuctionIdentityRef.current || generation !== artworkLoadSequenceRef.current ||
+                            (page > 0 && document.visibilityState === 'hidden')) return;
+                        const cursor = bidCursorRef.current;
+                        const live = await window.ArtSoulDB.getLiveAuctionActivity({
+                            chain_id: artwork?.chain_id,
+                            auction_id: auctionActionId,
+                            after_block: cursor ? cursor.block : undefined,
+                            after_log: cursor ? cursor.log : undefined
                         });
+                        if (!live || identity !== liveAuctionIdentityRef.current || generation !== artworkLoadSequenceRef.current) return;
+
+                        if (live.auction) {
+                            setAuction(current => mergeProjectedAuction(current, live.auction, true));
+                        }
+                        const newBids = Array.isArray(live.bids) ? live.bids : [];
+                        if (newBids.length > 0) {
+                            setBidActivity(current => {
+                                const seen = new Set(current.map(bidIdentity));
+                                const fresh = newBids.filter(bid => {
+                                    const key = bidIdentity(bid);
+                                    if (seen.has(key)) return false;
+                                    seen.add(key);
+                                    return true;
+                                });
+                                return [...fresh, ...current].slice(0, 500);
+                            });
+                            advanceBidCursor(newBids);
+                            await hydrateBidderProfiles(newBids);
+                        }
+                        // No-progress and empty pages cannot spin. An older API
+                        // without the flag still uses the normal polling cadence.
+                        if (live.has_more !== true || !newBids.length || bidCursorRef.current === cursor) break;
                     }
-                    if (live.auction) {
-                        setAuction(current => mergeProjectedAuction(current, live.auction, true));
-                    }
-                    if (newBids.length) await hydrateBidderProfiles(newBids);
                 } catch (error) {
                     console.warn('Could not refresh live bid activity:', error);
                 } finally {
@@ -3473,7 +3488,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                                 <div className="artwork-page-card-heading artwork-bid-heading">
                                     <h4 className="artwork-page-card-title">Bid Activity</h4>
                                     <span className="text-xs opacity-70">
-                                        {bidActivity.length} {bidActivity.length === 1 ? 'bid' : 'bids'}
+                                        {bidActivity.length} {bidActivity.length === 1 ? 'bid' : 'bids'} shown
                                     </span>
                                 </div>
 

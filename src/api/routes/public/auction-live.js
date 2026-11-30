@@ -68,6 +68,7 @@ function projectionStatus(auction) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
   if (!allowMethods(req, res, ['GET'])) return;
 
   try {
@@ -83,8 +84,11 @@ export default async function handler(req, res) {
     const hasCursor = Number.isSafeInteger(afterBlock) && afterBlock >= 0;
     const cursorLog = Number.isSafeInteger(afterLog) && afterLog >= 0 ? afterLog : 0;
 
+    // Initial history is recent-first. Incremental history must select the
+    // oldest unread events before limiting the page, or a full page skips bids.
+    const order = hasCursor ? 'block_number.asc,log_index.asc' : 'block_number.desc,log_index.desc';
     let bidQuery = `v41_bids?select=${BID_COLUMNS}&chain_id=eq.${chainId}&auction_id=eq.${auctionId}` +
-      `&order=block_number.desc,log_index.desc&limit=${MAX_BIDS}`;
+      `&order=${order}&limit=${MAX_BIDS}`;
     if (hasCursor) {
       bidQuery += `&or=(block_number.gt.${afterBlock},and(block_number.eq.${afterBlock},log_index.gt.${cursorLog}))`;
     }
@@ -115,7 +119,17 @@ export default async function handler(req, res) {
         }
       : null;
 
-    const bids = (Array.isArray(bidRows) ? bidRows : []).map(bid => ({
+    if (!Array.isArray(bidRows) || bidRows.length > MAX_BIDS) {
+      throw Object.assign(new Error('Bid activity is temporarily unavailable. Please retry.'), {
+        code: 'AUCTION_ACTIVITY_UNAVAILABLE', statusCode: 503
+      });
+    }
+    // Keep the existing newest-first wire/display order within each page.
+    // A full incremental page conservatively permits one more read, including
+    // an empty one when the total happens to be an exact multiple of the cap.
+    const hasMore = hasCursor && bidRows.length === MAX_BIDS;
+    const displayRows = hasCursor ? [...bidRows].reverse() : bidRows;
+    const bids = displayRows.map(bid => ({
       auction_id: protocolId(bid.auction_id),
       artwork_id: protocolId(bid.artwork_id),
       bidder: bid.bidder,
@@ -127,13 +141,13 @@ export default async function handler(req, res) {
       indexed_at: bid.indexed_at || null
     }));
 
-    res.setHeader('Cache-Control', 'private, no-store');
     res.status(200).json({
       success: true,
       source: 'v41_auction_live',
       auction,
       bids,
-      count: bids.length
+      count: bids.length,
+      has_more: hasMore
     });
   } catch (error) {
     sendError(res, error);
