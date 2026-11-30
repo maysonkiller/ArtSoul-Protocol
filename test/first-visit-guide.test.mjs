@@ -153,6 +153,7 @@ test('a real gallery link continues on the chosen artwork and back returns to th
     const v = visitor();
     const gallery = v.start('Browse artworks', ['.gallery-search-input']);
     assert.match(gallery.text(), /Find a work/);
+    assert.match(gallery.text(), /Browse artworks, step 1 of 3/);
     gallery.press('Next');
     assert.match(gallery.text(), /clear the filter/);
     assert.ok(!gallery.labels().includes('Open artwork'), 'no synthetic artwork during an empty or failed load');
@@ -165,6 +166,7 @@ test('a real gallery link continues on the chosen artwork and back returns to th
     gallery.click(second);
     const detail = v.page(second.href, 'navigate', ['button[aria-label="About community reactions"]']);
     assert.match(detail.text(), /Read about reactions/);
+    assert.match(detail.text(), /Browse artworks, step 3 of 3/);
     assert.equal(v.sessionStorage.getItem(arrivalKey), null);
     assert.deepEqual(detail.events.filter(event => event[0] === 'navigate'), []);
     detail.press('Back');

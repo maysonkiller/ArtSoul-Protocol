@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
-const { ethers } = require('ethers');
+const { assertWarmProjectionReads } = require('./helpers/warm-projection-reads.cjs');
 
 const CHAIN = 84532;
 const HASH = `0x${'12'.repeat(32)}`;
@@ -327,6 +327,7 @@ test('receipt bridge survives a failed exact read and excludes ended auctions fr
 });
 
 function adapter({ tx, recordError, eventName = 'AuctionCreated' } = {}) {
+  const { ethers } = require('ethers');
   const records = [];
   const window = { ArtSoulDB: { recordConfirmedAuction(value) { if (recordError) throw recordError; records.push(value); } } };
   vm.runInNewContext(`${adapterSource}\nwindow.testCoreABI = CORE_ABI;`, { window, ethers, console: quiet });
@@ -553,13 +554,11 @@ test('fresh exact lookup bypasses the projection TTL, coalesces one second, and 
   }
   const callsAfterRefresh = api.calls.length;
   assert.equal((await api.read({ fresh: '1' })).body.data[0].auction_id, '62', 'a query flag cannot invalidate the entire list');
-  assert.deepEqual(api.calls.slice(callsAfterRefresh).map(path => path.split('?')[0]), ['public_profile_content'],
-    'a warm feed refreshes moderated identities without rebuilding lifecycle data');
+  assertWarmProjectionReads(api.calls.slice(callsAfterRefresh), [direct]);
   const callsAfterFeed = api.calls.length;
   api.time.advance(999);
   await api.read({ ...direct, fresh: '1' });
-  assert.deepEqual(api.calls.slice(callsAfterFeed).map(path => path.split('?')[0]), ['public_profile_content'],
-    'the coalesced detail refreshes moderated identities without repeating auction reads');
+  assertWarmProjectionReads(api.calls.slice(callsAfterFeed), [direct]);
   api.time.advance(1);
   await api.read({ ...direct, fresh: '1' });
   assert.equal(api.calls.filter(path => path.startsWith('v41_artworks?') && path.includes('artwork_id=eq.28')).length, 3);

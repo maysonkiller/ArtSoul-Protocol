@@ -268,7 +268,7 @@ export function installFirstVisitGuide(win, doc) {
         const text = control ? variant.text : (step.unavailable || 'This control is currently unavailable. You can continue reading or resume this step later.');
         const reveal = explicit || (revealOnArrival && Boolean(control));
         if (reveal) revealOnArrival = false;
-        card(slot, step.title, text, buttons, reveal, `${path.label} · ${position + 1} of ${path.steps.length}`);
+        card(slot, step.title, text, buttons, reveal, `${path.label}, step ${position + 1} of ${path.steps.length}`);
     }
 
     doc.addEventListener('click', event => {
