@@ -1,0 +1,4 @@
+metadata/* text eol=lf
+selection.json text eol=lf
+*.gif binary
+*.png binary

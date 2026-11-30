@@ -4,9 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { id, Interface } from 'ethers';
 import { checkGenesisMetadata, checkIssuedGenesisMedia } from '../scripts/check-genesis-metadata.mjs';
-import { block, founder, head, mainnetCollector, provider, review, tx } from './helpers/genesis-grant-rpc.mjs';
 
 const cid = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3pteozf5b6tk3twtpjfeqmczy';
 const prefix = 'ipfs://' + cid + '/';
@@ -71,6 +69,8 @@ test('published checks match every byte of the exact token URI, poster and anima
 });
 
 test('issued Genesis media connects the verified grant, locked owner, exact token URI and published bytes at its canonical block', async t => {
+    const { id, Interface } = await import('ethers');
+    const { block, founder, head, mainnetCollector, provider, review, tx } = await import('./helpers/genesis-grant-rpc.mjs');
     const { files, bytes } = await setup(t);
     const media = new Map([['/ipfs/' + cid + '/0', bytes], ['/ipfs/' + cid + '/poster.png', poster], ['/ipfs/' + cid + '/art.gif', animation]]);
     const fetch = t.mock.method(globalThis, 'fetch', url => new Response(media.get(url.pathname)));
