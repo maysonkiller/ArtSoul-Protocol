@@ -121,8 +121,14 @@ async function verifyBatch(options = {}) {
 }
 
 test('reports signed batch calldata, distinct recipients, per-entry dispositions and whole-transaction fee separately', async () => {
-    const { batch, fees, matchesReviewedLimits, perRecipientGasMeasurement } = await verifyBatch();
+    const { batch, fees, matchesReviewedLimits, fullReviewedBatchObserved, refundAmountsWei, perRecipientGasMeasurement } = await verifyBatch();
     assert.equal(matchesReviewedLimits,true);
+    assert.equal(fullReviewedBatchObserved,false);
+    assert.deepEqual(refundAmountsWei,{ processed:'200', delivered:'100', creditedForWithdrawal:'100' });
+    const full = await verifyBatch({ ids: [2,3,4,5,6,7,8,9] });
+    assert.equal(full.fullReviewedBatchObserved,true);
+    assert.equal(full.batch.distinctCreditors,1);
+    assert.deepEqual(full.refundAmountsWei,{ processed:'800', delivered:'100', creditedForWithdrawal:'700' });
     assert.equal(perRecipientGasMeasurement,'not_in_receipt');
     assert.deepEqual([batch.requestedEntries,batch.processedEntries,batch.distinctCreditors,batch.deliveredEntries,batch.creditedEntries],
         ['8',2,1,1,1]);

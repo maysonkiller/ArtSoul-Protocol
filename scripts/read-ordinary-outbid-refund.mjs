@@ -5,6 +5,7 @@ import { readOrdinaryRefundBatch, readOrdinaryRefundEntry } from '../src/indexer
 import { InputError, readReviewedOrdinaryPair, verifyPairReading } from './read-reviewed-ordinary-pair.mjs';
 import { confirmFinalizedBlock, finalizedBlock, readRpc, requireIndependentProviders } from './verify-treasury-safes.mjs';
 import { readFinalizedFee } from './read-testnet-fee.mjs';
+import { refundBatchReport } from './ordinary-refund-batch-report.mjs';
 
 const refundQueue = new Interface([
     'function refundProgress(uint256) view returns (uint256 cursor,uint256 total)',
@@ -58,8 +59,7 @@ export async function verifyRefundBatch(pair, transactionHash, providers) {
         blockHash: receipt.blockHash }, providers, readOrdinaryRefundBatch);
     const fees = await readFinalizedFee(transactionHash, batch.sender, pair.coreAddress, providers);
     if (fees.status !== 'success' || fees.blockHash.toLowerCase() !== batch.blockHash) throw new Error('Refund batch fee disagrees with the receipt');
-    return { batch, fees, matchesReviewedLimits: batch.configuredBatchLimit === '8' && batch.configuredGasArgument === '30000',
-        perRecipientGasMeasurement: 'not_in_receipt' };
+    return refundBatchReport(batch, fees);
 }
 
 // The originating bid and the payout batch may contain events for other entries.

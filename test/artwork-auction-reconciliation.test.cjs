@@ -84,23 +84,28 @@ function page({ getArtwork, getLiveAuctionActivity, getProfile, getArtworkProven
   return { page: context, state, writes };
 }
 
-function receiptBridge(api, record, resale = false) {
+function browserDb(fetch) {
   const storage = new Map();
   const window = { localStorage: {
     getItem: key => storage.get(key) || null,
     setItem: (key, value) => storage.set(key, value)
   }, addEventListener() {}, dispatchEvent() {} };
   vm.runInNewContext(fs.readFileSync('supabase-client.js', 'utf8'), {
-    window, document: {}, console: quiet, URL, URLSearchParams,
+    window, document: {}, console: quiet, URL, URLSearchParams, fetch,
     CustomEvent: class { constructor(type, options = {}) { this.type = type; Object.assign(this, options); } }
   });
-  if (resale) window.ArtSoulDB.recordConfirmedResale({ chain_id: 84532, artwork_id: '28', token_id: '7',
+  return window.ArtSoulDB;
+}
+
+function receiptBridge(api, record, resale = false) {
+  const db = browserDb();
+  if (resale) db.recordConfirmedResale({ chain_id: 84532, artwork_id: '28', token_id: '7',
     seller: CREATOR, active: false, price: '0', transaction_hash: `0x${'12'.repeat(32)}`,
     block_number: 100, transaction_index: 0, ...record });
-  else window.ArtSoulDB.recordConfirmedAuction({ chain_id: 84532, artwork_id: '28', auction_id: '63',
+  else db.recordConfirmedAuction({ chain_id: 84532, artwork_id: '28', auction_id: '63',
     transaction_hash: `0x${'12'.repeat(32)}`, block_number: 100, kind: 'defaulted', patch: {}, ...record });
-  api.window.ArtSoulDB.applyConfirmedAuctionUpdate = window.ArtSoulDB.applyConfirmedAuctionUpdate;
-  return window.ArtSoulDB;
+  api.window.ArtSoulDB.applyConfirmedAuctionUpdate = db.applyConfirmedAuctionUpdate;
+  return db;
 }
 
 function refreshFromReceipt(api) {
@@ -730,6 +735,82 @@ test('a failed parallel provenance read does not fail the primary artwork', asyn
   assert.equal(await api.loadArtwork(), true);
   assert.equal(state.loading, false);
   assert.equal(state.provenanceState.status, 'unavailable');
+});
+
+test('artwork 1 shows only its issuing pair’s sale while the legacy work keeps its own sale', async () => {
+  const signed = require('../docs/testnet/ordinary-auction-1-settlement.json');
+  const { readRecordedNftSale } = await import('../src/features/artwork/nft-sale-record.js');
+  const work = {chain_id: signed.chainId, artwork_id: '1'};
+  const pair = {core_address: signed.coreAddress, nft_address: signed.nftAddress};
+  const config = {window: {}};
+  vm.runInNewContext(fs.readFileSync('contracts-config.js', 'utf8'), config);
+  const prototype = config.window.ARTSOUL_CONTRACTS.baseSepolia;
+  const legacyPair = {core_address: prototype.core.toLowerCase(), nft_address: prototype.nft.toLowerCase()};
+  const token = signed.mintBlockEvidence.tokenId;
+  const sale = {type: 'settlement_completed', auction_id: signed.auctionId, token_id: token,
+    transaction_hash: signed.transactionHash, block_number: signed.blockNumber, log_index: 10,
+    first_collector_address: signed.mintBlockEvidence.firstCollector, final_price: '0.001'};
+  const replacement = {success: true, ...work, ...pair, complete: true, events: [sale]};
+  const legacy = {success: true, ...work, complete: true, events: [{...sale, block_number: 100, transaction_hash: '0x' + '12'.repeat(32),
+    first_collector_address: BIDDER, final_price: '1.000000000000000001'}]};
+  const {page: api, state} = page();
+  api.v41CompositeId = {chainId: work.chain_id, artworkId: work.artwork_id};
+  api.artworkId = 'v41:84532:1';
+  const card = projection({...work, id: api.artworkId, status: 'sold', minted: true, token_id: token,
+    auction_id: signed.auctionId, active_auction_id: '', ownership_profiles: {[CREATOR]: null}});
+  let detail = card, scopedHistory = replacement;
+  const lookups = [];
+  api.window.ArtSoulDB = browserDb(async (path, options) => {
+    assert.equal(options.method, 'GET');
+    const url = new URL(path, 'https://fixture.invalid');
+    if (url.pathname === '/api/public/artworks') return Response.json({data: [detail]});
+    assert.equal(url.pathname, '/api/public/artwork-provenance');
+    const query = Object.fromEntries(url.searchParams);
+    lookups.push(query);
+    if (query.core_address === legacyPair.core_address && query.nft_address === legacyPair.nft_address) {
+      return Response.json({...legacy, ...legacyPair});
+    }
+    return Response.json(query.core_address === pair.core_address && query.nft_address === pair.nft_address
+      ? await scopedHistory : legacy);
+  });
+  const lastSale = () => readRecordedNftSale(state.provenanceState, token);
+  assert.equal(await api.loadArtwork(), true);
+  assert.equal(lastSale().amount, legacy.events[0].final_price);
+  assert.deepEqual(lookups, [{chain_id: '84532', artwork_id: '1'}]);
+
+  const pending = deferred();
+  scopedHistory = pending.promise;
+  detail = {...card, ...pair};
+  const refresh = api.loadArtwork();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(state.provenanceState.events), [], 'the legacy sale disappears while the new issuer is loading');
+  pending.resolve(replacement);
+  assert.equal(await refresh, true);
+  assert.deepEqual(lookups.at(-1), {chain_id: '84532', artwork_id: '1', ...pair});
+  assert.deepEqual(plain(lastSale().event), sale);
+  assert.equal(lastSale().amount, '0.001');
+
+  const beforeMisses = lookups.length;
+  const mismatches = [legacy, {...legacy, ...legacyPair}, {...replacement, core_address: legacyPair.core_address},
+    {...replacement, nft_address: legacyPair.nft_address}, {...replacement, chain_id: 11155111},
+    {...replacement, artwork_id: '2'}, {...replacement, complete: undefined}];
+  for (const response of mismatches) {
+    scopedHistory = response;
+    assert.equal(await api.loadArtwork(), true);
+    assert.equal(state.provenanceState.status, 'unavailable');
+    assert.equal(lastSale(), null);
+  }
+  assert.deepEqual(lookups.slice(beforeMisses), mismatches.map(() => ({chain_id: '84532', artwork_id: '1', ...pair})));
+  for (const invalid of [{core_address: pair.core_address}, {nft_address: pair.nft_address}, {...pair, artwork_id: 2 ** 53}]) {
+    assert.equal(await api.window.ArtSoulDB.getArtworkProvenance({...work, ...invalid}), null);
+  }
+  assert.equal(lookups.length, beforeMisses + mismatches.length);
+  detail = {...card, ...legacyPair};
+  await api.loadArtwork();
+  assert.deepEqual(plain(lastSale().event), legacy.events[0]);
+  detail = card;
+  await api.loadArtwork();
+  assert.equal(lastSale().amount, legacy.events[0].final_price);
 });
 
 test('an obsolete failed artwork read cannot replace a newer successful page with an error', async () => {

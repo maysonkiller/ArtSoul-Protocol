@@ -151,6 +151,7 @@ async function withSupabaseFixtures(fixtures, callback, { maxRows = Infinity, se
     requests.push({ table, search: parsed.search, prefer: options.headers.Prefer });
     const fixture = fixtures[table];
     const matches = typeof fixture === 'function' ? fixture(parsed.searchParams) : fixture || [];
+    if (table.startsWith('rpc/')) return jsonResponse(matches);
     const offset = Number(parsed.searchParams.get('offset') || '0');
     const limit = Math.min(maxRows, Number(parsed.searchParams.get('limit') || Infinity));
     const rows = matches.slice(offset, offset + limit);
@@ -204,6 +205,62 @@ test('provenance endpoint returns a chain-scoped chronological lifecycle and can
       ).includes('auction_id=in.(500)'),
       'auction endings are limited to this artwork auction'
     );
+  });
+});
+
+test('an explicit provenance issuer requires a matching verified history', async t => {
+  const { default: handler } = await import('../src/api/routes/public/artwork-provenance.js');
+  const signed = require('../docs/testnet/ordinary-auction-1-settlement.json');
+  const query = { chain_id: String(signed.chainId), artwork_id: '1' };
+  const pair = { core_address: signed.coreAddress, nft_address: signed.nftAddress };
+  const artwork = { ...visibleFixtures.v41_artworks[0], artwork_id: '1', token_id: '1' };
+  const request = async issuer => {
+    const res = apiResponse();
+    await handler({ method: 'GET', query: { ...query, ...issuer }, headers: {} }, res);
+    return res;
+  };
+  t.mock.property(process, 'env', { ...process.env, ARTSOUL_NFT_OWNERSHIP_ENABLED: 'false' });
+  await withSupabaseFixtures({ v41_artworks: [artwork] }, async requests => {
+    for (const [issuer, status] of [[pair, 404], [{ core_address: pair.core_address }, 400],
+      [{ ...pair, nft_address: pair.core_address }, 400]]) {
+      const res = await request(issuer);
+      assert.equal(res.statusCode, status);
+      assert.equal(res.body.events, undefined);
+    }
+    assert.deepEqual(requests, [], 'a scoped miss must never query the chain-only catalog');
+  });
+
+  const core = '0x43368f7e2d5f11f4b7e11928d66d3f4a5a4e4cef', nft = '0xf061f70503c37cf2196a28f4785e524d0fb32538';
+  Object.assign(process.env, { ARTSOUL_NFT_OWNERSHIP_ENABLED: 'true', ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA: core,
+    ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA: nft, ARTSOUL_NFT_OWNERSHIP_CORE_CODE_HASH: TX, ARTSOUL_NFT_OWNERSHIP_NFT_CODE_HASH: TX });
+  const marker = { indexed_through: 100, confirmed_through: 100, covered_hash: TX, state_revision: '1' };
+  const event = (row, event_name, event_data) => ({ ...row, event_name, event_data, contract_address: core,
+    transaction_hash: '0x' + row.block_number.toString(16).padStart(64, '0') });
+  const ids = { artworkId: '1', auctionId: '1' };
+  const paid = event(visibleFixtures.v41_settlements[0], 'SettlementCompleted', { ...ids, tokenId: '1',
+    winner: FIRST_COLLECTOR, finalPrice: '1000000000000000001' });
+  const history = { ownership: { ...marker, artwork_id: '1', token_id: '1', verified: true,
+    first_collector_address: FIRST_COLLECTOR, current_owner_address: FIRST_COLLECTOR,
+    latest_transfer: { ...paid, log_index: paid.log_index - 1, recorded_at: paid.indexed_at,
+      from_address: '0x' + '0'.repeat(40), to_address: FIRST_COLLECTOR } }, transfers: [], complete: true,
+    lifecycle: [event(artwork, 'ArtworkRegistered', { artworkId: '1', creator: CREATOR }),
+      event(visibleFixtures.v41_auctions[0], 'AuctionCreated', ids), paid], lifecycle_available: true, lifecycle_complete: true };
+  const fixtures = { v41_artworks: [artwork], 'rpc/read_verified_nft_boundary': [marker], 'rpc/read_verified_nft_history': history };
+  await withSupabaseFixtures(fixtures, async requests => {
+    assert.equal((await request(pair)).statusCode, 404);
+    assert.deepEqual(requests.map(row => row.table), ['rpc/read_verified_nft_boundary']);
+    const res = await request({ core_address: core, nft_address: nft });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.core_address, core);
+    assert.equal(res.body.nft_address, nft);
+    assert.equal(res.body.artwork_id, '1');
+    assert.equal(res.body.events.at(-1).final_price, '1.000000000000000001');
+    assert.equal(res.body.roles.first_collector_address, FIRST_COLLECTOR);
+    assert.equal(res.headers['cache-control'], 'private, no-store');
+    fixtures.artwork_moderation_visibility = [{ hidden: true }];
+    const beforeHiddenRead = requests.length;
+    assert.equal((await request({ core_address: core, nft_address: nft })).statusCode, 404);
+    assert.ok(!requests.slice(beforeHiddenRead).some(row => row.table === 'rpc/read_verified_nft_history'));
   });
 });
 

@@ -195,15 +195,24 @@ export default async function handler(req, res) {
 
   try {
     const response = await readWithNftOwnershipRetry(async () => {
-    const chainId = Number(req.query?.chain_id);
-    const artworkId = protocolId(validateArtworkId(req.query?.artwork_id));
-    if (!PUBLIC_CHAIN_IDS.has(chainId) || !artworkId) {
+    const query = req.query || {};
+    const chainId = Number(query.chain_id);
+    const artworkId = protocolId(validateArtworkId(query.artwork_id));
+    const scoped = Object.hasOwn(query, 'core_address') || Object.hasOwn(query, 'nft_address');
+    const core = typeof query.core_address === 'string' && addressOrNull(query.core_address)?.toLowerCase();
+    const nft = typeof query.nft_address === 'string' && addressOrNull(query.nft_address)?.toLowerCase();
+    const scalarId = typeof query.artwork_id === 'string' || Number.isSafeInteger(query.artwork_id);
+    if (!PUBLIC_CHAIN_IDS.has(chainId) || !artworkId || (scoped && (!core || !nft || core === nft ||
+        !scalarId || artworkId.startsWith('0') || BigInt(artworkId) >= 2n ** 256n))) {
       return { statusCode: 400, body: { error: 'INVALID_ARTWORK_LOOKUP' } };
     }
 
     const chainFilter = `eq.${chainId}`;
     const artworkFilter = `eq.${artworkId}`;
     const ownershipBoundary = chainId === 84532 ? await readNftOwnershipBoundary() : null;
+    if (scoped && (ownershipBoundary?.config.coreAddress !== core || ownershipBoundary?.config.nftAddress !== nft)) {
+      return { statusCode: 404, cacheControl: 'private, no-store', body: { error: 'ARTWORK_NOT_FOUND' } };
+    }
     const [artworkRows, moderationRows] = await Promise.all([
       readRows(
         'v41_artworks?select=chain_id,artwork_id::text,creator,minted,token_id::text,block_number,transaction_hash,log_index,indexed_at' +
@@ -216,7 +225,7 @@ export default async function handler(req, res) {
     ]);
 
     const artwork = artworkRows[0] || null;
-    if (!artwork) {
+    if (!artwork || (scoped && (Number(artwork.chain_id) !== chainId || artwork.artwork_id !== artworkId))) {
       return { statusCode: 404, body: { error: 'ARTWORK_NOT_FOUND' } };
     }
 
@@ -240,6 +249,7 @@ export default async function handler(req, res) {
       await recheckNftOwnership(history);
       return { statusCode: 200, cacheControl: 'private, no-store', body: {
         success: true, source: 'v41_provenance_projection', chain_id: chainId, artwork_id: artworkId,
+        ...(scoped && { core_address: history.config.coreAddress, nft_address: history.config.nftAddress }),
         roles: { creator_address: addressOrNull(history.lifecycle[0].event_data.creator),
           first_collector_address: proof.first_collector_address, current_owner_address: proof.current_owner_address },
         events: verifiedTimeline(history), complete: truncatedSources.length === 0, truncated_sources: truncatedSources

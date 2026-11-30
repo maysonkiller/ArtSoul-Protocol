@@ -1,12 +1,32 @@
-import { ZeroAddress } from 'ethers';
 import { appendExact } from './finalized-evidence.js';
 import { appendOrdinaryResalePurchase, appendOrdinarySettlement, withOrdinaryIssuer } from './ordinary-settlement-intake.js';
 
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+
 export async function ordinaryHistoryProgress(db, pair, origin) {
-    const { rows } = await db.query(`SELECT origin_block,origin_previous_hash,through_block,through_hash,supply_after,
-        nft_address,core_code_hash,nft_code_hash FROM artsoul_private.ordinary_nft_ranges
-        JOIN artsoul_private.ordinary_issuers USING(chain_id,core_address) WHERE chain_id=$1 AND core_address=$2
-        ORDER BY through_block DESC LIMIT 1`, [pair.chainId, pair.coreAddress.toLowerCase()]);
+    // Read the checkpoint and its evidence in one snapshot, including when the worker is caught up.
+    const { rows } = await db.query(`WITH recent AS (
+        SELECT * FROM artsoul_private.ordinary_nft_ranges WHERE chain_id=$1 AND core_address=$2
+        ORDER BY through_block DESC LIMIT 2
+    ), tip AS (
+        SELECT * FROM recent ORDER BY through_block DESC LIMIT 1
+    )
+    SELECT tip.origin_block,tip.origin_previous_hash,tip.through_block,tip.through_hash,tip.supply_after,
+        nft_address,core_code_hash,nft_code_hash,
+        NOT EXISTS (
+            SELECT 1 FROM recent r
+            LEFT JOIN artsoul_private.ordinary_nft_transfers t USING (chain_id,core_address,through_block)
+            GROUP BY r.through_block,r.event_count,r.supply_before,r.supply_after
+            HAVING count(t.token_id) <> r.event_count
+                OR count(t.token_id) FILTER (WHERE t.from_wallet=$3) <> r.supply_after-r.supply_before
+        ) AS transfers_complete,
+        tip.from_block=tip.origin_block OR EXISTS (
+            SELECT 1 FROM recent p
+            WHERE p.through_block=tip.from_block-1 AND p.through_hash=tip.previous_hash AND p.supply_after=tip.supply_before
+                AND p.origin_block=tip.origin_block AND p.origin_previous_hash=tip.origin_previous_hash
+        ) AS linked
+    FROM tip JOIN artsoul_private.ordinary_issuers USING (chain_id,core_address)`,
+        [pair.chainId, pair.coreAddress.toLowerCase(), ZERO_ADDRESS]);
     const last = rows[0];
     if (!last) return { fromBlock: origin.fromBlock, previousBlockHash: origin.previousBlockHash, bootstrap: true, supply: '0' };
     if (Number(last.origin_block) !== origin.fromBlock || last.origin_previous_hash !== origin.previousBlockHash) {
@@ -14,6 +34,8 @@ export async function ordinaryHistoryProgress(db, pair, origin) {
     }
     if (last.nft_address !== pair.nftAddress.toLowerCase() || last.core_code_hash !== pair.expectedCoreCodeHash.toLowerCase() ||
         last.nft_code_hash !== pair.expectedNftCodeHash.toLowerCase()) throw new Error('Ordinary NFT history issuer differs from the reviewed pair');
+    if (!last.linked) throw new Error('Ordinary NFT history checkpoint differs from its preceding range');
+    if (!last.transfers_complete) throw new Error('Ordinary NFT history checkpoint has incomplete transfer evidence');
     return { fromBlock: Number(last.through_block) + 1, previousBlockHash: last.through_hash, bootstrap: false, supply: last.supply_after };
 }
 
@@ -31,7 +53,7 @@ export async function checkOrdinaryHistoryContinuity(client, pair, origin, batch
         ORDER BY token_id,block_number DESC,log_index DESC`, [...scope, tokenIds]);
     const owners = new Map(rows.map(row => [row.token_id, row.to_wallet]));
     for (const { eventData: { from, to, tokenId } } of batch.events) {
-        if ((owners.get(tokenId) ?? ZeroAddress) !== from) throw new Error('Ordinary transfer disagrees with the preceding owner');
+        if ((owners.get(tokenId) ?? ZERO_ADDRESS) !== from) throw new Error('Ordinary transfer disagrees with the preceding owner');
         owners.set(tokenId, to);
     }
 }
@@ -63,7 +85,7 @@ export function commitOrdinaryHistory(pool, pair, origin, batch, sales, resales)
                 await appendOrdinaryResalePurchase(client,resale);
                 purchased.delete(locator);
             }
-            if (from === ZeroAddress) {
+            if (from === ZERO_ADDRESS) {
                 const sale = sales[minted++];
                 if (!sale || sale.tokenId !== tokenId || sale.firstCollector !== to || sale.chainId !== pair.chainId ||
                     sale.coreAddress !== batch.coreAddress || sale.nftAddress !== batch.nftAddress ||

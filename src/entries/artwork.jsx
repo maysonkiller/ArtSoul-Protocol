@@ -1864,9 +1864,9 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             async function loadArtwork() {
                 const sequence = ++artworkLoadSequenceRef.current;
                 const isCurrent = () => sequence === artworkLoadSequenceRef.current;
-                // The URL already identifies this independent indexer read. Do
-                // not expose it until the artwork succeeds and this load is current.
-                const earlyProvenance = isV41CompositeId
+                const hasIssuer = row => row && (Object.hasOwn(row, 'core_address') || Object.hasOwn(row, 'nft_address'));
+                // Legacy URLs identify only a chain and artwork number. A known issuer needs its own read.
+                const earlyProvenance = isV41CompositeId && !hasIssuer(artworkSnapshotRef.current)
                     ? Promise.resolve().then(() => window.ArtSoulDB.getArtworkProvenance?.({
                         chain_id: v41CompositeId.chainId,
                         artwork_id: v41CompositeId.artworkId
@@ -2010,18 +2010,22 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                             return;
                         }
 
-                        setProvenanceState(current => ({ ...current, status: 'loading' }));
-                        const projection = Number(data.chain_id) === v41CompositeId.chainId &&
+                        const scoped = hasIssuer(data);
+                        const historyKey = JSON.stringify(scoped
+                            ? [data.chain_id, data.artwork_id, data.core_address, data.nft_address]
+                            : [data.chain_id, data.artwork_id]);
+                        setProvenanceState(current => current.historyKey === historyKey
+                            ? { ...current, status: 'loading' }
+                            : { historyKey, status: 'loading', events: [], complete: false });
+                        const projection = earlyProvenance && !scoped && Number(data.chain_id) === v41CompositeId.chainId &&
                             String(data.artwork_id) === String(v41CompositeId.artworkId)
                             ? await earlyProvenance
-                            : await Promise.resolve().then(() => window.ArtSoulDB.getArtworkProvenance?.({
-                                chain_id: data.chain_id,
-                                artwork_id: data.artwork_id
-                            })).catch(() => null);
+                            : await Promise.resolve().then(() => window.ArtSoulDB.getArtworkProvenance?.(data)).catch(() => null);
                         if (!isCurrent()) return;
                         setProvenanceState(projection
                             ? {
                                 status: 'ready',
+                                historyKey,
                                 events: Array.isArray(projection.events) ? projection.events : [],
                                 complete: projection.complete !== false
                             }
