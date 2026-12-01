@@ -391,6 +391,7 @@ async function getPublicProjectionArtworks(options = {}, throwOnUnavailable = fa
             : [];
         const rows = await applyConfirmedAuctionUpdates(Array.isArray(result.data) ? result.data : [], options, suppressed);
         rows.public_metrics = result.public_metrics || null;
+        if (result.creator_page) rows.creator_page = result.creator_page;
         return rows;
     } catch (error) {
         console.warn('[ArtSoulDB] V4.1 projection feed unavailable:', error.message);

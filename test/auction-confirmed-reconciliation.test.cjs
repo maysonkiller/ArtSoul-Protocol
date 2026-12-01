@@ -487,6 +487,7 @@ function publicProjection() {
     .replace('export default async function handler', 'this.handler = async function handler')
     .replace(/^export (?!default)/gm, '');
   const context = vm.createContext({
+    setTimeout, clearTimeout,
     Date: time.Date, console: quiet, process: { env: {} },
     allowMethods: () => true,
     PUBLIC_PROFILE_SOURCE: 'public_profile_content',

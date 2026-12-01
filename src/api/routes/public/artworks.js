@@ -1019,6 +1019,141 @@ async function buildDirectProjectionSnapshot({ chain, artworkId }, initialBounda
   }, warnings, null, preload);
 }
 
+// A creator feed must not inherit the global latest-200 sample. This path is
+// deliberately read-only and uses the existing chain-scoped deployment.
+const CREATOR_ARTWORK_COLUMNS = 'chain_id,artwork_id::text,creator,metadata_uri,minted,token_id::text,canonical_floor::text,active_auction_id::text,block_number,last_updated_block,transaction_hash,log_index,indexed_at,last_updated_at';
+const CREATOR_SCOPE_BATCH = 40;
+const CREATOR_HISTORY_CAP = 1000;
+const creatorUnavailable = () => Object.assign(new Error('The creator catalogue is temporarily unavailable. Please retry.'), {code:'ARTWORKS_UNAVAILABLE',statusCode:503});
+const invalidCreatorScope = () => Object.assign(new Error('Invalid creator catalogue request.'), {code:'INVALID_ARTWORK_LOOKUP',statusCode:400});
+const creatorUint = value => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n ** 256n;
+
+function creatorCoordinates(row) {
+  const block = row?.last_updated_block, chain = Number(row?.chain_id), id = row?.artwork_id;
+  if ((typeof block !== 'number' && typeof block !== 'string') || !/^(0|[1-9][0-9]*)$/.test(String(block)) ||
+      !Number.isSafeInteger(Number(block)) || Number(block) < 0 || !PUBLIC_CHAIN_IDS.includes(chain) || !creatorUint(id)) throw creatorUnavailable();
+  return {block:Number(block),chain,id};
+}
+function creatorOrder(a,b) {
+  return b.block-a.block || a.chain-b.chain || (BigInt(a.id)<BigInt(b.id)?-1:BigInt(a.id)>BigInt(b.id)?1:0);
+}
+function parseCreatorScope(query) {
+  if (query.id || query.artwork_id || (!query.creator && !query.creator_id && query.creator_cursor === undefined)) return null;
+  const raw=query.creator || query.creator_id;
+  if (typeof raw !== 'string' || !/^0x[0-9a-f]{40}$/i.test(raw) || (query.creator && query.creator_id && String(query.creator).toLowerCase() !== String(query.creator_id).toLowerCase())) throw invalidCreatorScope();
+  const creator=raw.toLowerCase();
+  const chains=query.chain_id === undefined || query.chain_id === '' ? PUBLIC_CHAIN_IDS : [Number(query.chain_id)];
+  if (chains.some(chain=>!PUBLIC_CHAIN_IDS.includes(chain))) throw invalidCreatorScope();
+  const limit=Math.trunc(Math.min(Math.max(toNumber(query.limit)||100,1),200));
+  let cursor=null;
+  if (query.creator_cursor !== undefined) {
+    if (typeof query.creator_cursor !== 'string') throw invalidCreatorScope();
+    const m=/^(0|[1-9][0-9]{0,15}):(84532|11155111):([1-9][0-9]{0,77})$/.exec(query.creator_cursor);
+    if (!m || !Number.isSafeInteger(Number(m[1])) || !chains.includes(Number(m[2])) || !creatorUint(m[3])) throw invalidCreatorScope();
+    cursor={block:Number(m[1]),chain:Number(m[2]),id:m[3]};
+  }
+  return {creator,chains,limit,cursor};
+}
+
+// Require the real PostgREST response range. A capped provider page, corrupt
+// envelope or partial query must not become a definitive empty catalogue.
+async function readCreatorRange(path, limit, offset=0) {
+  try {
+    const result=await supabaseRest(`${path}&limit=${limit}&offset=${offset}`, {headers:{Prefer:'count=exact'},includeContentRange:true,signal:AbortSignal.timeout(5000)});
+    const rows=result?.data, range=result?.contentRange;
+    if (!Array.isArray(rows) || rows.length>limit || typeof range!=='string') throw creatorUnavailable();
+    const m=/^(?:(\d+)-(\d+)|(\*))\/(\d+)$/.exec(range);
+    if (!m) throw creatorUnavailable();
+    const total=Number(m[4]);
+    if (!Number.isSafeInteger(total) || total<0) throw creatorUnavailable();
+    if (rows.length ? (m[3] || Number(m[1])!==offset || Number(m[2])!==offset+rows.length-1 || total<offset+rows.length) : (!m[3] || total>offset)) throw creatorUnavailable();
+    return {rows,total};
+  } catch { throw creatorUnavailable(); }
+}
+
+async function readCompleteCreatorRows(path, chain, key, ids, cap=CREATOR_HISTORY_CAP) {
+  const accepted=new Set(ids), rows=[];
+  let total=null, pages=0;
+  const identities=new Set();
+  const orderFields=/&order=([^&]+)/.exec(path)?.[1].split(',').map(term=>term.split('.')[0]) || [];
+  if(!orderFields.length) throw creatorUnavailable();
+  do {
+    if(++pages>10) throw creatorUnavailable();
+    const page=await readCreatorRange(path,Math.min(200,cap-rows.length),rows.length);
+    if (page.total>cap || (total!==null && total!==page.total) || page.rows.some(row=>!row || Number(row.chain_id)!==chain || typeof row[key]!=='string' || !accepted.has(row[key]))) throw creatorUnavailable();
+    total=page.total;
+    for(const row of page.rows) {
+      const identity=JSON.stringify(orderFields.map(field=>String(row[field]??'')));
+      if(identities.has(identity)) throw creatorUnavailable();
+      identities.add(identity);
+    }
+    rows.push(...page.rows);
+    if (!page.rows.length && rows.length!==total) throw creatorUnavailable();
+  } while(rows.length<total);
+  return rows;
+}
+function creatorGroups(artworks) {
+  const groups=[];
+  for(const chain of PUBLIC_CHAIN_IDS) {
+    const rows=artworks.filter(row=>Number(row.chain_id)===chain);
+    for(let i=0;i<rows.length;i+=CREATOR_SCOPE_BATCH) groups.push({chain,rows:rows.slice(i,i+CREATOR_SCOPE_BATCH)});
+  }
+  return groups;
+}
+async function readCreatorVisibility(artworks) {
+  const rows=[];
+  for(const group of creatorGroups(artworks)) {
+    const ids=group.rows.map(row=>String(row.artwork_id));
+    const decisions=await readCompleteCreatorRows('artwork_moderation_visibility?select=chain_id,artwork_id::text,hidden'+`&chain_id=eq.${group.chain}&artwork_id=in.(${ids.join(',')})&order=artwork_id.asc`,group.chain,'artwork_id',ids,ids.length);
+    if(decisions.some(row=>typeof row.hidden!=='boolean') || new Set(decisions.map(row=>String(row.artwork_id))).size!==decisions.length) throw creatorUnavailable();
+    rows.push(...decisions);
+  }
+  return rows;
+}
+
+async function buildCreatorProjectionSnapshot(scope) {
+  const ownershipBoundary=await readNftOwnershipBoundary(), warnings=[];
+  const {creator,chains,limit,cursor}=scope;
+  let path=`v41_artworks?select=${CREATOR_ARTWORK_COLUMNS}&creator=ilike.${creator}&chain_id=in.(${chains.join(',')})&order=last_updated_block.desc,chain_id.asc,artwork_id.asc`;
+  if(cursor) path+=`&or=(last_updated_block.lt.${cursor.block},and(last_updated_block.eq.${cursor.block},chain_id.gt.${cursor.chain}),and(last_updated_block.eq.${cursor.block},chain_id.eq.${cursor.chain},artwork_id.gt.${cursor.id}))`;
+  const page=await readCreatorRange(path,limit);
+  const coordinates=page.rows.map(creatorCoordinates);
+  if(page.rows.some((row,i)=>typeof row.creator!=='string'||row.creator.toLowerCase()!==creator||!chains.includes(coordinates[i].chain)|| (cursor&&creatorOrder(cursor,coordinates[i])>=0)|| (i>0&&creatorOrder(coordinates[i-1],coordinates[i])>=0)) || new Set(coordinates.map(row=>`${row.chain}:${row.id}`)).size!==coordinates.length) throw creatorUnavailable();
+  const tableData=Object.fromEntries(TABLES.map(table=>[table,[]]));
+  tableData.v41_artworks=page.rows;
+  // Scoped lifecycle reads are bounded by 40 artworks and 1000 rows per table.
+  // Do not guess missing ownership or latest prices from a truncated history.
+  for(const group of creatorGroups(page.rows)) {
+    const {chain,rows}=group, ids=rows.map(row=>row.artwork_id);
+    const byArtwork=`&chain_id=eq.${chain}&artwork_id=in.(${ids.join(',')})`;
+    const read=(table,columns,order)=>readCompleteCreatorRows(`${table}?select=${columns}${byArtwork}&order=${order}`,chain,'artwork_id',ids);
+    const [auctions,settlements,floors,signals]=await Promise.all([
+      read('v41_auctions','chain_id,auction_id::text,artwork_id::text,status,start_price::text,original_end_time,end_time,current_bid::text,current_bidder,winner,winning_bid::text,settlement_deadline,final_price::text,token_id::text,block_number,last_updated_block','auction_id.asc'),
+      read('v41_settlements','chain_id,auction_id::text,artwork_id::text,settlement_status,winner,token_id::text,transaction_hash,block_number,log_index,indexed_at','auction_id.asc'),
+      read('v41_floor_history','chain_id,artwork_id::text,floor_price::text,block_number,log_index,transaction_hash','block_number.asc,log_index.asc,transaction_hash.asc'),
+      read('artwork_social_signals','chain_id,artwork_id::text,wallet_address,signal_type','artwork_id.asc,wallet_address.asc,signal_type.asc')
+    ]);
+    tableData.v41_auctions.push(...auctions);tableData.v41_settlements.push(...settlements);tableData.v41_floor_history.push(...floors);tableData.artwork_social_signals.push(...signals);
+    const a=latestAuctionByArtwork(auctions),s=latestCompletedSettlementByArtwork(settlements);
+    const tokens=[...new Set(rows.map(row=>protocolId(row.token_id)||protocolId(s.get(keyFor(chain,row.artwork_id))?.token_id)||protocolId(a.get(keyFor(chain,row.artwork_id))?.token_id)).filter(Boolean))];
+    if(tokens.some(token=>!creatorUint(token))) throw creatorUnavailable();
+    if(tokens.length) {
+      const filter=`&chain_id=eq.${chain}&token_id=in.(${tokens.join(',')})`;
+      const [listings,history]=await Promise.all([
+        readCompleteCreatorRows('v41_resale_listings?select=chain_id,token_id::text,active,price::text,seller,last_updated_block'+filter+'&order=token_id.asc',chain,'token_id',tokens,tokens.length),
+        readCompleteCreatorRows('v41_resale_history?select=chain_id,token_id::text,buyer,seller,block_number,log_index,indexed_at,transaction_hash'+filter+'&order=block_number.asc,log_index.asc,transaction_hash.asc',chain,'token_id',tokens)
+      ]);
+      tableData.v41_resale_listings.push(...listings);tableData.v41_resale_history.push(...history);
+    }
+  }
+  tableData.artwork_moderation_visibility=await readCreatorVisibility(page.rows);
+  const metrics=await queryTable('v41_public_metrics','select=chain_id,artists_onboarded,auctions_completed,unique_collectors,settled_volume_wei::text,last_updated_block,updated_at&chain_id=eq.84532&limit=1',warnings);
+  const snapshot=await projectTableData(tableData,warnings,normalizePublicMetrics(metrics),{ownershipBoundary,deferMetadata:true});
+  const last=coordinates.at(-1), more=page.total>page.rows.length;
+  snapshot.creatorPage={has_more:more,next_cursor:more&&last?`${last.block}:${last.chain}:${last.id}`:null};
+  return snapshot;
+}
+
 async function buildProjectionSnapshot() {
   const ownershipBoundary = await readNftOwnershipBoundary();
   const warnings = [];
@@ -1269,9 +1404,10 @@ export default async function handler(req, res) {
     const response = await readWithNftOwnershipRetry(async () => {
     const requestQuery = req.query || {};
     const directLookup = parseDirectLookup(requestQuery);
-    const { cards, bids, diagnostics, warnings, publicMetrics, ownership, deferredMetadata } = directLookup
+    const creatorScope = directLookup ? null : parseCreatorScope(requestQuery);
+    const { cards, bids, diagnostics, warnings, publicMetrics, ownership, deferredMetadata, creatorPage } = directLookup
       ? await getDirectProjectionSnapshot(directLookup, requestQuery.fresh === '1')
-      : await getProjectionSnapshot();
+      : creatorScope ? await buildCreatorProjectionSnapshot(creatorScope) : await getProjectionSnapshot();
     // A failed source read is not an empty catalogue. In particular, quota
     // restrictions must not become CDN-cacheable successful empty responses.
     if (warnings.some(warning => warning.table === 'v41_artworks')) {
@@ -1308,7 +1444,7 @@ export default async function handler(req, res) {
     // Visibility may change while a cold page is hydrating. A failed or late
     // hide read must never publish the hydrated history/card to a public viewer.
     if (deferredMetadata && (hydratedNow || process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true')) {
-      const latestVisibility = moderationVisibilityByArtwork(await readPageVisibility(cards));
+      const latestVisibility = moderationVisibilityByArtwork(await (creatorScope ? readCreatorVisibility(cards) : readPageVisibility(cards)));
       const lateHidden = cards.filter(card => latestVisibility.get(keyFor(card.chain_id, card.artwork_id))?.hidden === true);
       const blocked = new Set(lateHidden.map(card => card.id));
       for (const id of blocked) if (!suppressedArtworkIds.includes(id)) suppressedArtworkIds.push(id);
@@ -1334,6 +1470,7 @@ export default async function handler(req, res) {
       count: data.length,
       suppressed_artwork_ids: suppressedArtworkIds,
       public_metrics: isDirectArtworkLookup ? null : publicMetrics,
+      ...(creatorPage ? { creator_page: creatorPage } : {}),
       diagnostics,
       warnings
     } };

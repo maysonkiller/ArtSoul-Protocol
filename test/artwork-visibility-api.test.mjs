@@ -38,6 +38,7 @@ const artworks = [1, 2, 3, 4, 5, 6, 7].map(id => ({
   indexed_at: '2026-06-29T00:00:00Z',
   last_updated_at: '2026-06-29T00:00:00Z',
   block_number: 100 + id,
+  last_updated_block: 100 + id,
   transaction_hash: `0x${String(id).padStart(64, '0')}`
 }));
 
@@ -144,6 +145,28 @@ global.fetch = async (url, options = {}) => {
     body = restRows(pathname);
   }
 
+  if (options.headers?.Prefer === 'count=exact') {
+    const q = parsed.searchParams;
+    const rows = body.filter(row => ['chain_id', 'artwork_id', 'token_id', 'creator'].every(key => {
+      const value = q.get(key);
+      if (!value) return true;
+      if (value.startsWith('eq.')) return String(row[key]) === value.slice(3);
+      if (value.startsWith('ilike.')) return String(row[key]).toLowerCase() === value.slice(6);
+      if (value.startsWith('in.(')) return value.slice(4,-1).split(',').includes(String(row[key]));
+      return false;
+    }));
+    if (q.get('order')) rows.sort((a,b) => {
+      for (const term of q.get('order').split(',')) {
+        const [key,direction] = term.split('.');
+        const delta = Number(a[key] || 0) - Number(b[key] || 0);
+        if (delta) return direction === 'desc' ? -delta : delta;
+      }
+      return 0;
+    });
+    const offset=Number(q.get('offset')||0), limit=Number(q.get('limit')||rows.length);
+    body=rows.slice(offset,offset+limit);
+    return {ok:true,status:200,headers:new Headers({'Content-Range':body.length ? `${offset}-${offset+body.length-1}/${rows.length}` : `*/${rows.length}`}),text:async()=>JSON.stringify(body)};
+  }
   return {
     ok: true,
     status: 200,
@@ -235,7 +258,7 @@ test('Collections remains unchanged', async () => {
 test('creator profile includes inactive lifecycle rows but excludes moderator-hidden rows', async () => {
   const response = await callPublic({ creator: creatorWallet, limit: '100' });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.body.data.map(row => row.artwork_id), ['1', '2', '3', '5', '6', '7']);
+  assert.deepEqual(response.body.data.map(row => row.artwork_id), ['7', '6', '5', '3', '2', '1']);
   assert.deepEqual(response.body.suppressed_artwork_ids, ['v41:84532:4']);
 });
 
