@@ -10,7 +10,7 @@ const ROOT = path.resolve(__dirname, '..');
 const CONTAINER = `artsoul-profile-notices-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
 const A = `0x${'1'.repeat(40)}`, B = `0x${'2'.repeat(40)}`;
 const read = name => fs.readFileSync(path.join(ROOT, 'sql/migrations', name), 'utf8');
-const migration = read('20261116115041_profile_notification_read_state.sql');
+const migration = read('20261116115041_profile_notification_read_state.sql').replace(/\r\n/g, '\n');
 const historical = [
     ['20261029212603_notification_reorg_identity.sql', 'read_notification_summary', 'text,text,boolean,boolean,boolean'],
     ['notification_summary.sql', 'mark_personal_moderation_notifications', 'text,bigint[],boolean'],

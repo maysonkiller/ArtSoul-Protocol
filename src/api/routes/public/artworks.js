@@ -129,19 +129,66 @@ async function loadMetadata(metadataUri) {
 // successful read stays valid for the lifetime of the instance.
 const metadataCache = new Map();
 const METADATA_CACHE_MAX = 500;
+const metadataPending = new Map();
+const METADATA_CONCURRENCY = 8;
+const METADATA_QUEUE_MAX = 400;
+const METADATA_QUEUE_WAIT_MS = 5000;
+const metadataQueue = [];
+let metadataActive = 0;
+
+function metadataBusy() {
+  return Object.assign(new Error('Artwork metadata is temporarily busy. Please retry.'), {
+    code: 'ARTWORKS_UNAVAILABLE', statusCode: 503
+  });
+}
+
+function drainMetadataQueue() {
+  while (metadataActive < METADATA_CONCURRENCY && metadataQueue.length) {
+    const job = metadataQueue.shift();
+    clearTimeout(job.timer);
+    metadataActive += 1;
+    Promise.resolve().then(() => loadMetadata(job.uri)).then(job.resolve, job.reject).finally(() => {
+      metadataActive -= 1;
+      drainMetadataQueue();
+    });
+  }
+}
+
+function queueMetadataRead(uri) {
+  if (metadataQueue.length >= METADATA_QUEUE_MAX) return Promise.reject(metadataBusy());
+  return new Promise((resolve, reject) => {
+    const job = { uri, resolve, reject, timer: null };
+    job.timer = setTimeout(() => {
+      const index = metadataQueue.indexOf(job);
+      if (index !== -1) {
+        metadataQueue.splice(index, 1);
+        reject(metadataBusy());
+      }
+    }, METADATA_QUEUE_WAIT_MS);
+    metadataQueue.push(job);
+    drainMetadataQueue();
+  });
+}
 
 async function loadMetadataCached(metadataUri) {
   const key = normalizeText(metadataUri);
-  if (key && metadataCache.has(key)) return metadataCache.get(key);
+  if (!key) return {};
+  if (metadataCache.has(key)) return metadataCache.get(key);
+  if (metadataPending.has(key)) return metadataPending.get(key);
 
-  const metadata = await loadMetadata(metadataUri);
-  if (key && metadata && Object.keys(metadata).length > 0) {
-    if (metadataCache.size >= METADATA_CACHE_MAX) {
-      metadataCache.delete(metadataCache.keys().next().value);
+  const pending = queueMetadataRead(key).then(metadata => {
+    if (metadata && Object.keys(metadata).length > 0) {
+      if (metadataCache.size >= METADATA_CACHE_MAX) {
+        metadataCache.delete(metadataCache.keys().next().value);
+      }
+      metadataCache.set(key, metadata);
     }
-    metadataCache.set(key, metadata);
-  }
-  return metadata;
+    return metadata;
+  }).finally(() => {
+    if (metadataPending.get(key) === pending) metadataPending.delete(key);
+  });
+  metadataPending.set(key, pending);
+  return pending;
 }
 
 async function loadFeedMetadata(artworks) {
@@ -452,6 +499,31 @@ function moderationVisibilityByArtwork(rows = []) {
   return map;
 }
 
+async function readPageVisibility(artworks) {
+  const reads = [];
+  try {
+    if (artworks.some(row => !PUBLIC_CHAIN_IDS.includes(Number(row.chain_id)) ||
+        !/^[1-9]\d{0,77}$/.test(String(row.artwork_id)))) throw Error('Invalid artwork identity');
+    for (const chain of PUBLIC_CHAIN_IDS) {
+      const ids = [...new Set(artworks.filter(row => Number(row.chain_id) === chain).map(row => String(row.artwork_id)))];
+      for (let offset = 0; offset < ids.length; offset += 40) {
+        const batch = ids.slice(offset, offset + 40);
+        const filter = batch.length === 1 ? 'eq.' + batch[0] : 'in.(' + batch.join(',') + ')';
+        reads.push(supabaseRest('artwork_moderation_visibility?select=chain_id,artwork_id::text,hidden' +
+          `&chain_id=eq.${chain}&artwork_id=${filter}&limit=${batch.length}`));
+      }
+    }
+    const pages = await Promise.all(reads);
+    if (pages.some(rows => !Array.isArray(rows) || rows.some(row => typeof row?.hidden !== 'boolean' ||
+      !PUBLIC_CHAIN_IDS.includes(Number(row.chain_id)) || !protocolId(row.artwork_id)))) throw Error('Invalid visibility');
+    return pages.flat();
+  } catch {
+    throw Object.assign(new Error('Artwork visibility is temporarily unavailable. Please retry.'), {
+      code: 'ARTWORKS_UNAVAILABLE', statusCode: 503
+    });
+  }
+}
+
 // Mirrors the client-side ArtSoulProfileDisplay rule: auto-generated
 // "User1a2b"-style usernames are not public nicknames, so cards fall back
 // to the shortened wallet address.
@@ -556,6 +628,33 @@ function ownershipProjection(artwork, maps) {
     ownershipStatus: qualified ? (artwork.minted ? proof?.verified ? 'verified' : 'unavailable' : 'not_minted') : null };
 }
 
+function publicMetadataFields(artwork, metadata) {
+  const artworkId = protocolId(artwork.artwork_id);
+  const mediaType = getMediaType(metadata);
+  const rawMediaUrl = getMediaUrl(metadata, mediaType);
+  const mediaUrl = toHttpUri(rawMediaUrl) || rawMediaUrl;
+  const rawPosterUrl = getPosterUrl(metadata, rawMediaUrl);
+  const posterUrl = toHttpUri(rawPosterUrl) || rawPosterUrl;
+  const guidance = getAIValueGuidance(metadata);
+  const noGuidanceRecorded = Object.keys(metadata).length > 0 &&
+    metadata.ai_value_guidance == null && metadata.properties?.ai_value_guidance == null;
+  return {
+    title: normalizeText(metadata.name || metadata.title) || `Artwork #${artworkId}`,
+    description: normalizeText(metadata.description) || 'Protocol-backed ArtSoul testnet artwork.',
+    media_url: mediaUrl,
+    file_url: mediaUrl,
+    animation_url: ['video', 'audio'].includes(mediaType) ? mediaUrl : null,
+    image: posterUrl || (['image', 'gif'].includes(mediaType) ? mediaUrl : null),
+    image_url: posterUrl || null,
+    poster_url: posterUrl || null,
+    media_type: mediaType,
+    file_type: mediaType,
+    ai_guidance: guidance,
+    ai_guidance_status: guidance ? 'recorded' : noGuidanceRecorded ? 'not_recorded' : 'unavailable',
+    published_creator_value: publishedCreatorValue(metadata)
+  };
+}
+
 async function toPublicCard(artwork, maps, preloadedMetadata) {
   const { chain, artworkId, auction, tokenId, resale, auctionWinnerAddress, currentOwnerAddress, ownershipAddresses, ownershipStatus } = ownershipProjection(artwork, maps);
   const floor = maps.floors.get(keyFor(chain, artworkId));
@@ -568,14 +667,7 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
   const metadata = preloadedMetadata === undefined
     ? await loadMetadataCached(artwork.metadata_uri)
     : preloadedMetadata;
-  const mediaType = getMediaType(metadata);
-  const rawMediaUrl = getMediaUrl(metadata, mediaType);
-  const mediaUrl = toHttpUri(rawMediaUrl) || rawMediaUrl;
-  const rawPosterUrl = getPosterUrl(metadata, rawMediaUrl);
-  const posterUrl = toHttpUri(rawPosterUrl) || rawPosterUrl;
   const status = statusFromProjection(artwork, auction, resale);
-  const title = normalizeText(metadata.name || metadata.title) || `Artwork #${artworkId}`;
-  const description = normalizeText(metadata.description) || 'Protocol-backed ArtSoul testnet artwork.';
   // The artwork row and the bounded history page are read independently.
   const canonicalFloor = toNumber(artwork.last_updated_block) > toNumber(floor?.block_number)
     ? weiToEth(artwork.canonical_floor, floor?.floor_price, auction?.final_price)
@@ -585,10 +677,6 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
   const salePrice = resale?.active ? resale.price : 0;
   const creatorIdentity = maps.publicIdentities?.get(normalizeText(artwork.creator).toLowerCase());
   const frameKind = ownershipStatus === 'verified' && maps.artworkAuraKinds.get(artworkId);
-  const guidance = getAIValueGuidance(metadata);
-  const noGuidanceRecorded = Object.keys(metadata).length > 0 &&
-    metadata.ai_value_guidance == null && metadata.properties?.ai_value_guidance == null;
-
   return {
     id: `v41:${chain}:${artworkId}`,
     source: 'v41_projection',
@@ -598,8 +686,7 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
     blockchain_id: artworkId,
     auction_id: protocolId(auction?.auction_id) || protocolId(artwork.active_auction_id),
     token_id: tokenId,
-    title,
-    description,
+    ...publicMetadataFields(artwork, metadata),
     creator: artwork.creator,
     creator_id: artwork.creator,
     creator_name: creatorIdentity?.username || null,
@@ -610,17 +697,6 @@ async function toPublicCard(artwork, maps, preloadedMetadata) {
         ownership_profiles: Object.fromEntries(ownershipAddresses.map(address => [address, maps.publicIdentities.get(address) ?? null]))
       } : {})
     } : {}),
-    media_url: mediaUrl,
-    file_url: mediaUrl,
-    animation_url: ['video', 'audio'].includes(mediaType) ? mediaUrl : null,
-    image: posterUrl || (['image', 'gif'].includes(mediaType) ? mediaUrl : null),
-    image_url: posterUrl || null,
-    poster_url: posterUrl || null,
-    media_type: mediaType,
-    file_type: mediaType,
-    ai_guidance: guidance,
-    ai_guidance_status: guidance ? 'recorded' : noGuidanceRecorded ? 'not_recorded' : 'unavailable',
-    published_creator_value: publishedCreatorValue(metadata),
     metadata_uri: artwork.metadata_uri,
     status,
     current_bid: currentBid,
@@ -765,7 +841,7 @@ async function projectTableData(tableData, warnings, publicMetrics = null, prelo
   // together removes one serial network round trip from a cold projection.
   let [publicIdentities, metadataRows, artworkAuraKinds] = await Promise.all([
     preload.publicIdentities ?? publicIdentitiesByAddress(tableData.v41_artworks.map(artwork => artwork.creator), warnings),
-    preload.metadataRows ?? Promise.all(
+    preload.deferMetadata ? tableData.v41_artworks.map(() => ({})) : preload.metadataRows ?? Promise.all(
       tableData.v41_artworks.map(artwork => loadMetadataCached(artwork.metadata_uri))
     ),
     readArtworkAuraKinds(tableData.v41_artworks, ownership)
@@ -805,7 +881,8 @@ async function projectTableData(tableData, warnings, publicMetrics = null, prelo
   // The consuming entry point rechecks after its final asynchronous read.
   // Repeating the full proof here adds a database batch per 20 artworks without
   // protecting the later visibility, staff-access or response boundary.
-  return { cards, bids: maps.bids, diagnostics, warnings, publicMetrics, ownership };
+  return { cards, bids: maps.bids, diagnostics, warnings, publicMetrics, ownership,
+    deferredMetadata: preload.deferMetadata ? new Map() : null };
 }
 
 async function buildDirectProjectionSnapshot({ chain, artworkId }, initialBoundary) {
@@ -850,11 +927,9 @@ async function buildDirectProjectionSnapshot({ chain, artworkId }, initialBounda
         `&chain_id=${chainFilter}&artwork_id=${artworkFilter}&limit=5000`,
       warnings
     );
-  const artworkModerationVisibilityPromise = queryTable(
-      'artwork_moderation_visibility',
-      `select=chain_id,artwork_id::text,hidden&chain_id=${chainFilter}&artwork_id=${artworkFilter}&limit=1`,
-      warnings
-    );
+  const artworkModerationVisibilityPromise = readPageVisibility([{ chain_id: chain, artwork_id: artworkId }]);
+  // The projection awaits this together with the independent lifecycle reads below.
+  artworkModerationVisibilityPromise.catch(() => {});
 
   // Only resale tables depend on token_id. Everything else above begins with
   // the request instead of waiting for the artwork row to return first.
@@ -944,6 +1019,141 @@ async function buildDirectProjectionSnapshot({ chain, artworkId }, initialBounda
   }, warnings, null, preload);
 }
 
+// A creator feed must not inherit the global latest-200 sample. This path is
+// deliberately read-only and uses the existing chain-scoped deployment.
+const CREATOR_ARTWORK_COLUMNS = 'chain_id,artwork_id::text,creator,metadata_uri,minted,token_id::text,canonical_floor::text,active_auction_id::text,block_number,last_updated_block,transaction_hash,log_index,indexed_at,last_updated_at';
+const CREATOR_SCOPE_BATCH = 40;
+const CREATOR_HISTORY_CAP = 1000;
+const creatorUnavailable = () => Object.assign(new Error('The creator catalogue is temporarily unavailable. Please retry.'), {code:'ARTWORKS_UNAVAILABLE',statusCode:503});
+const invalidCreatorScope = () => Object.assign(new Error('Invalid creator catalogue request.'), {code:'INVALID_ARTWORK_LOOKUP',statusCode:400});
+const creatorUint = value => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n ** 256n;
+
+function creatorCoordinates(row) {
+  const block = row?.last_updated_block, chain = Number(row?.chain_id), id = row?.artwork_id;
+  if ((typeof block !== 'number' && typeof block !== 'string') || !/^(0|[1-9][0-9]*)$/.test(String(block)) ||
+      !Number.isSafeInteger(Number(block)) || Number(block) < 0 || !PUBLIC_CHAIN_IDS.includes(chain) || !creatorUint(id)) throw creatorUnavailable();
+  return {block:Number(block),chain,id};
+}
+function creatorOrder(a,b) {
+  return b.block-a.block || a.chain-b.chain || (BigInt(a.id)<BigInt(b.id)?-1:BigInt(a.id)>BigInt(b.id)?1:0);
+}
+function parseCreatorScope(query) {
+  if (query.id || query.artwork_id || (!query.creator && !query.creator_id && query.creator_cursor === undefined)) return null;
+  const raw=query.creator || query.creator_id;
+  if (typeof raw !== 'string' || !/^0x[0-9a-f]{40}$/i.test(raw) || (query.creator && query.creator_id && String(query.creator).toLowerCase() !== String(query.creator_id).toLowerCase())) throw invalidCreatorScope();
+  const creator=raw.toLowerCase();
+  const chains=query.chain_id === undefined || query.chain_id === '' ? PUBLIC_CHAIN_IDS : [Number(query.chain_id)];
+  if (chains.some(chain=>!PUBLIC_CHAIN_IDS.includes(chain))) throw invalidCreatorScope();
+  const limit=Math.trunc(Math.min(Math.max(toNumber(query.limit)||100,1),200));
+  let cursor=null;
+  if (query.creator_cursor !== undefined) {
+    if (typeof query.creator_cursor !== 'string') throw invalidCreatorScope();
+    const m=/^(0|[1-9][0-9]{0,15}):(84532|11155111):([1-9][0-9]{0,77})$/.exec(query.creator_cursor);
+    if (!m || !Number.isSafeInteger(Number(m[1])) || !chains.includes(Number(m[2])) || !creatorUint(m[3])) throw invalidCreatorScope();
+    cursor={block:Number(m[1]),chain:Number(m[2]),id:m[3]};
+  }
+  return {creator,chains,limit,cursor};
+}
+
+// Require the real PostgREST response range. A capped provider page, corrupt
+// envelope or partial query must not become a definitive empty catalogue.
+async function readCreatorRange(path, limit, offset=0) {
+  try {
+    const result=await supabaseRest(`${path}&limit=${limit}&offset=${offset}`, {headers:{Prefer:'count=exact'},includeContentRange:true,signal:AbortSignal.timeout(5000)});
+    const rows=result?.data, range=result?.contentRange;
+    if (!Array.isArray(rows) || rows.length>limit || typeof range!=='string') throw creatorUnavailable();
+    const m=/^(?:(\d+)-(\d+)|(\*))\/(\d+)$/.exec(range);
+    if (!m) throw creatorUnavailable();
+    const total=Number(m[4]);
+    if (!Number.isSafeInteger(total) || total<0) throw creatorUnavailable();
+    if (rows.length ? (m[3] || Number(m[1])!==offset || Number(m[2])!==offset+rows.length-1 || total<offset+rows.length) : (!m[3] || total>offset)) throw creatorUnavailable();
+    return {rows,total};
+  } catch { throw creatorUnavailable(); }
+}
+
+async function readCompleteCreatorRows(path, chain, key, ids, cap=CREATOR_HISTORY_CAP) {
+  const accepted=new Set(ids), rows=[];
+  let total=null, pages=0;
+  const identities=new Set();
+  const orderFields=/&order=([^&]+)/.exec(path)?.[1].split(',').map(term=>term.split('.')[0]) || [];
+  if(!orderFields.length) throw creatorUnavailable();
+  do {
+    if(++pages>10) throw creatorUnavailable();
+    const page=await readCreatorRange(path,Math.min(200,cap-rows.length),rows.length);
+    if (page.total>cap || (total!==null && total!==page.total) || page.rows.some(row=>!row || Number(row.chain_id)!==chain || typeof row[key]!=='string' || !accepted.has(row[key]))) throw creatorUnavailable();
+    total=page.total;
+    for(const row of page.rows) {
+      const identity=JSON.stringify(orderFields.map(field=>String(row[field]??'')));
+      if(identities.has(identity)) throw creatorUnavailable();
+      identities.add(identity);
+    }
+    rows.push(...page.rows);
+    if (!page.rows.length && rows.length!==total) throw creatorUnavailable();
+  } while(rows.length<total);
+  return rows;
+}
+function creatorGroups(artworks) {
+  const groups=[];
+  for(const chain of PUBLIC_CHAIN_IDS) {
+    const rows=artworks.filter(row=>Number(row.chain_id)===chain);
+    for(let i=0;i<rows.length;i+=CREATOR_SCOPE_BATCH) groups.push({chain,rows:rows.slice(i,i+CREATOR_SCOPE_BATCH)});
+  }
+  return groups;
+}
+async function readCreatorVisibility(artworks) {
+  const rows=[];
+  for(const group of creatorGroups(artworks)) {
+    const ids=group.rows.map(row=>String(row.artwork_id));
+    const decisions=await readCompleteCreatorRows('artwork_moderation_visibility?select=chain_id,artwork_id::text,hidden'+`&chain_id=eq.${group.chain}&artwork_id=in.(${ids.join(',')})&order=artwork_id.asc`,group.chain,'artwork_id',ids,ids.length);
+    if(decisions.some(row=>typeof row.hidden!=='boolean') || new Set(decisions.map(row=>String(row.artwork_id))).size!==decisions.length) throw creatorUnavailable();
+    rows.push(...decisions);
+  }
+  return rows;
+}
+
+async function buildCreatorProjectionSnapshot(scope) {
+  const ownershipBoundary=await readNftOwnershipBoundary(), warnings=[];
+  const {creator,chains,limit,cursor}=scope;
+  let path=`v41_artworks?select=${CREATOR_ARTWORK_COLUMNS}&creator=ilike.${creator}&chain_id=in.(${chains.join(',')})&order=last_updated_block.desc,chain_id.asc,artwork_id.asc`;
+  if(cursor) path+=`&or=(last_updated_block.lt.${cursor.block},and(last_updated_block.eq.${cursor.block},chain_id.gt.${cursor.chain}),and(last_updated_block.eq.${cursor.block},chain_id.eq.${cursor.chain},artwork_id.gt.${cursor.id}))`;
+  const page=await readCreatorRange(path,limit);
+  const coordinates=page.rows.map(creatorCoordinates);
+  if(page.rows.some((row,i)=>typeof row.creator!=='string'||row.creator.toLowerCase()!==creator||!chains.includes(coordinates[i].chain)|| (cursor&&creatorOrder(cursor,coordinates[i])>=0)|| (i>0&&creatorOrder(coordinates[i-1],coordinates[i])>=0)) || new Set(coordinates.map(row=>`${row.chain}:${row.id}`)).size!==coordinates.length) throw creatorUnavailable();
+  const tableData=Object.fromEntries(TABLES.map(table=>[table,[]]));
+  tableData.v41_artworks=page.rows;
+  // Scoped lifecycle reads are bounded by 40 artworks and 1000 rows per table.
+  // Do not guess missing ownership or latest prices from a truncated history.
+  for(const group of creatorGroups(page.rows)) {
+    const {chain,rows}=group, ids=rows.map(row=>row.artwork_id);
+    const byArtwork=`&chain_id=eq.${chain}&artwork_id=in.(${ids.join(',')})`;
+    const read=(table,columns,order)=>readCompleteCreatorRows(`${table}?select=${columns}${byArtwork}&order=${order}`,chain,'artwork_id',ids);
+    const [auctions,settlements,floors,signals]=await Promise.all([
+      read('v41_auctions','chain_id,auction_id::text,artwork_id::text,status,start_price::text,original_end_time,end_time,current_bid::text,current_bidder,winner,winning_bid::text,settlement_deadline,final_price::text,token_id::text,block_number,last_updated_block','auction_id.asc'),
+      read('v41_settlements','chain_id,auction_id::text,artwork_id::text,settlement_status,winner,token_id::text,transaction_hash,block_number,log_index,indexed_at','auction_id.asc'),
+      read('v41_floor_history','chain_id,artwork_id::text,floor_price::text,block_number,log_index,transaction_hash','block_number.asc,log_index.asc,transaction_hash.asc'),
+      read('artwork_social_signals','chain_id,artwork_id::text,wallet_address,signal_type','artwork_id.asc,wallet_address.asc,signal_type.asc')
+    ]);
+    tableData.v41_auctions.push(...auctions);tableData.v41_settlements.push(...settlements);tableData.v41_floor_history.push(...floors);tableData.artwork_social_signals.push(...signals);
+    const a=latestAuctionByArtwork(auctions),s=latestCompletedSettlementByArtwork(settlements);
+    const tokens=[...new Set(rows.map(row=>protocolId(row.token_id)||protocolId(s.get(keyFor(chain,row.artwork_id))?.token_id)||protocolId(a.get(keyFor(chain,row.artwork_id))?.token_id)).filter(Boolean))];
+    if(tokens.some(token=>!creatorUint(token))) throw creatorUnavailable();
+    if(tokens.length) {
+      const filter=`&chain_id=eq.${chain}&token_id=in.(${tokens.join(',')})`;
+      const [listings,history]=await Promise.all([
+        readCompleteCreatorRows('v41_resale_listings?select=chain_id,token_id::text,active,price::text,seller,last_updated_block'+filter+'&order=token_id.asc',chain,'token_id',tokens,tokens.length),
+        readCompleteCreatorRows('v41_resale_history?select=chain_id,token_id::text,buyer,seller,block_number,log_index,indexed_at,transaction_hash'+filter+'&order=block_number.asc,log_index.asc,transaction_hash.asc',chain,'token_id',tokens)
+      ]);
+      tableData.v41_resale_listings.push(...listings);tableData.v41_resale_history.push(...history);
+    }
+  }
+  tableData.artwork_moderation_visibility=await readCreatorVisibility(page.rows);
+  const metrics=await queryTable('v41_public_metrics','select=chain_id,artists_onboarded,auctions_completed,unique_collectors,settled_volume_wei::text,last_updated_block,updated_at&chain_id=eq.84532&limit=1',warnings);
+  const snapshot=await projectTableData(tableData,warnings,normalizePublicMetrics(metrics),{ownershipBoundary,deferMetadata:true});
+  const last=coordinates.at(-1), more=page.total>page.rows.length;
+  snapshot.creatorPage={has_more:more,next_cursor:more&&last?`${last.block}:${last.chain}:${last.id}`:null};
+  return snapshot;
+}
+
 async function buildProjectionSnapshot() {
   const ownershipBoundary = await readNftOwnershipBoundary();
   const warnings = [];
@@ -954,16 +1164,14 @@ async function buildProjectionSnapshot() {
       `&chain_id=${chainFilter}&order=last_updated_block.desc&limit=200`,
     warnings
   );
-  // Metadata and public creator profiles only depend on the artwork rows, not
-  // on bids, settlements or metrics. Keep all lifecycle reads in the final gate.
+  // Do not hydrate media before lifecycle, visibility and response selection.
+  // The cheap snapshot is reusable across different list filters and limits.
   const preload = {
     ownershipBoundary,
-    metadataRows: artworksPromise.then(loadFeedMetadata),
+    deferMetadata: true,
     publicIdentities: artworksPromise.then(rows => publicIdentitiesByAddress(rows.map(artwork => artwork.creator), warnings))
   };
-  // Consume possible early rejections while the lifecycle queries are pending;
-  // projectTableData still receives the original promises and their failures.
-  preload.metadataRows.catch(() => {});
+  // Consume possible early rejection while the lifecycle queries are pending.
   preload.publicIdentities.catch(() => {});
   const [
     v41Artworks,
@@ -1016,11 +1224,7 @@ async function buildProjectionSnapshot() {
       `select=chain_id,artwork_id::text,wallet_address,signal_type&chain_id=${chainFilter}&limit=5000`,
       warnings
     ),
-    queryTable(
-      'artwork_moderation_visibility',
-      `select=chain_id,artwork_id::text,hidden&chain_id=${chainFilter}&limit=1000`,
-      warnings
-    ),
+    artworksPromise.then(readPageVisibility),
     queryTable(
       'v41_public_metrics',
       'select=chain_id,artists_onboarded,auctions_completed,unique_collectors,settled_volume_wei::text,last_updated_block,updated_at' +
@@ -1044,9 +1248,8 @@ async function buildProjectionSnapshot() {
   return projectTableData(tableData, warnings, normalizePublicMetrics(publicMetricRows), preload);
 }
 
-// Keep lifecycle/metadata reads cached, but never reuse mutable profile content
-// after a moderation decision. Refresh only the public identity projection.
-async function refreshCachedProfileIdentities(snapshotPromise, includeAvatar = false) {
+// A moderation decision can change either visibility or a public identity during the cache lifetime.
+async function refreshCachedPublicFields(snapshotPromise, includeAvatar = false) {
   const snapshot = await snapshotPromise;
   const warnings = snapshot.warnings.filter(warning => warning.table !== PUBLIC_PROFILE_SOURCE);
   const roles = snapshot.cards.map(card => [...new Set([
@@ -1054,7 +1257,10 @@ async function refreshCachedProfileIdentities(snapshotPromise, includeAvatar = f
     ...(includeAvatar ? [card.auction_winner_address, card.current_owner_address,
       card.status === 'settlement_pending' ? card.current_bidder : null] : [])
   ].map(address => normalizeText(address).toLowerCase()).filter(address => address && address !== ZERO_ADDRESS))]);
-  const identities = await publicIdentitiesByAddress(roles.flat(), warnings, { includeAvatar });
+  const [identities, visibilityRows] = await Promise.all([
+    publicIdentitiesByAddress(roles.flat(), warnings, { includeAvatar }), readPageVisibility(snapshot.cards)
+  ]);
+  const visibility = moderationVisibilityByArtwork(visibilityRows);
   const cards = snapshot.cards.map((card, index) => {
     const creator = identities?.get(normalizeText(card.creator).toLowerCase());
     // Drop old identities even if the current public projection is unavailable.
@@ -1062,6 +1268,7 @@ async function refreshCachedProfileIdentities(snapshotPromise, includeAvatar = f
     const { ownership_profiles, creator_identity_verified, ...publicCard } = card;
     return {
       ...publicCard,
+      moderation_hidden: visibility.get(keyFor(card.chain_id, card.artwork_id))?.hidden === true,
       creator_name: creator?.username || null,
       ...(creator?.profile_identity_verified === true ? {creator_identity_verified: true} : {}),
       ...(includeAvatar ? {
@@ -1090,7 +1297,7 @@ function getProjectionSnapshot() {
     });
     return promise;
   }
-  return refreshCachedProfileIdentities(projectionSnapshotPromise);
+  return refreshCachedPublicFields(projectionSnapshotPromise);
 }
 
 function getDirectProjectionSnapshot(lookup, fresh = false) {
@@ -1100,7 +1307,7 @@ function getDirectProjectionSnapshot(lookup, fresh = false) {
   const cached = directProjectionCache.get(key);
   // A receipt-triggered lookup refreshes only one artwork. Coalesce repeated
   // requests for one second; never rebuild the full public corpus on refresh.
-  if (cached && now - cached.createdAt < (fresh ? 1000 : PROJECTION_CACHE_MS)) return refreshCachedProfileIdentities(cached.promise, true);
+  if (cached && now - cached.createdAt < (fresh ? 1000 : PROJECTION_CACHE_MS)) return refreshCachedPublicFields(cached.promise, true);
 
   const cacheEntry = { createdAt: now, promise: null };
   const promise = buildDirectProjectionSnapshot(lookup).then(snapshot => {
@@ -1197,9 +1404,10 @@ export default async function handler(req, res) {
     const response = await readWithNftOwnershipRetry(async () => {
     const requestQuery = req.query || {};
     const directLookup = parseDirectLookup(requestQuery);
-    const { cards, bids, diagnostics, warnings, publicMetrics, ownership } = directLookup
+    const creatorScope = directLookup ? null : parseCreatorScope(requestQuery);
+    const { cards, bids, diagnostics, warnings, publicMetrics, ownership, deferredMetadata, creatorPage } = directLookup
       ? await getDirectProjectionSnapshot(directLookup, requestQuery.fresh === '1')
-      : await getProjectionSnapshot();
+      : creatorScope ? await buildCreatorProjectionSnapshot(creatorScope) : await getProjectionSnapshot();
     // A failed source read is not an empty catalogue. In particular, quota
     // restrictions must not become CDN-cacheable successful empty responses.
     if (warnings.some(warning => warning.table === 'v41_artworks')) {
@@ -1222,7 +1430,27 @@ export default async function handler(req, res) {
       throw Object.assign(new Error('The complete collection is temporarily unavailable. Please retry.'), { code: 'NFT_OWNERSHIP_UNAVAILABLE', statusCode: 503 });
     }
     let filteredCards = filterCards(visibleCards, requestQuery);
+    let hydratedNow = false;
+    if (deferredMetadata) {
+      const missing = filteredCards.filter(card => !deferredMetadata.has(card.id));
+      if (missing.length) {
+        const metadata = await loadFeedMetadata(missing);
+        missing.forEach((card, index) => deferredMetadata.set(card.id, metadata[index]));
+        hydratedNow = true;
+      }
+      filteredCards = filteredCards.map(card => ({ ...card, ...publicMetadataFields(card, deferredMetadata.get(card.id)) }));
+    }
     if (process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true') filteredCards = await withCatalogMintOrigins(filteredCards);
+    // Visibility may change while a cold page is hydrating. A failed or late
+    // hide read must never publish the hydrated history/card to a public viewer.
+    if (deferredMetadata && (hydratedNow || process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true')) {
+      const latestVisibility = moderationVisibilityByArtwork(await (creatorScope ? readCreatorVisibility(cards) : readPageVisibility(cards)));
+      const lateHidden = cards.filter(card => latestVisibility.get(keyFor(card.chain_id, card.artwork_id))?.hidden === true);
+      const blocked = new Set(lateHidden.map(card => card.id));
+      for (const id of blocked) if (!suppressedArtworkIds.includes(id)) suppressedArtworkIds.push(id);
+      // A late restore is left for the next read, and late hide wins now.
+      filteredCards = filteredCards.filter(card => !blocked.has(card.id));
+    }
     const data = isDirectArtworkLookup
       ? filteredCards.map(card => ({
           ...card,
@@ -1242,6 +1470,7 @@ export default async function handler(req, res) {
       count: data.length,
       suppressed_artwork_ids: suppressedArtworkIds,
       public_metrics: isDirectArtworkLookup ? null : publicMetrics,
+      ...(creatorPage ? { creator_page: creatorPage } : {}),
       diagnostics,
       warnings
     } };

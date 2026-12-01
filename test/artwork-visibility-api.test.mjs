@@ -21,6 +21,8 @@ const metadata = encodeURIComponent(JSON.stringify({
 let activeRole = 'admin';
 let rpcCalls = [];
 let visibilityReadCalls = 0;
+let visibilityUnavailable = false;
+let extraHiddenWork = null;
 let holdExactArtworkSeven = false;
 let releaseExactArtworkSeven = null;
 let exactLookupCalls = [];
@@ -36,6 +38,7 @@ const artworks = [1, 2, 3, 4, 5, 6, 7].map(id => ({
   indexed_at: '2026-06-29T00:00:00Z',
   last_updated_at: '2026-06-29T00:00:00Z',
   block_number: 100 + id,
+  last_updated_block: 100 + id,
   transaction_hash: `0x${String(id).padStart(64, '0')}`
 }));
 
@@ -89,7 +92,9 @@ function restRows(pathname) {
     return [{ chain_id: 84532, token_id: '3', active: true, price: '2000000000000000', seller: staffWallet }];
   }
   if (pathname === 'artwork_moderation_visibility') {
-    return [{ chain_id: 84532, artwork_id: '4', hidden: true, hidden_reason: 'Test hide' }];
+    const hidden = [{ chain_id: 84532, artwork_id: '4', hidden: true, hidden_reason: 'Test hide' }];
+    if (extraHiddenWork) hidden.push({ chain_id: 84532, artwork_id: extraHiddenWork, hidden: true });
+    return hidden;
   }
   if (pathname === 'artsoul_staff_roles') {
     return activeRole ? [{ role: activeRole }] : [];
@@ -133,10 +138,35 @@ global.fetch = async (url, options = {}) => {
       hidden_by: payload.p_actor_wallet
     }];
   } else {
-    if (pathname === 'artwork_moderation_visibility') visibilityReadCalls += 1;
+    if (pathname === 'artwork_moderation_visibility') {
+      visibilityReadCalls += 1;
+      if (visibilityUnavailable) return {ok:false,status:503,text:async()=> '{}' };
+    }
     body = restRows(pathname);
   }
 
+  if (options.headers?.Prefer === 'count=exact') {
+    const q = parsed.searchParams;
+    const rows = body.filter(row => ['chain_id', 'artwork_id', 'token_id', 'creator'].every(key => {
+      const value = q.get(key);
+      if (!value) return true;
+      if (value.startsWith('eq.')) return String(row[key]) === value.slice(3);
+      if (value.startsWith('ilike.')) return String(row[key]).toLowerCase() === value.slice(6);
+      if (value.startsWith('in.(')) return value.slice(4,-1).split(',').includes(String(row[key]));
+      return false;
+    }));
+    if (q.get('order')) rows.sort((a,b) => {
+      for (const term of q.get('order').split(',')) {
+        const [key,direction] = term.split('.');
+        const delta = Number(a[key] || 0) - Number(b[key] || 0);
+        if (delta) return direction === 'desc' ? -delta : delta;
+      }
+      return 0;
+    });
+    const offset=Number(q.get('offset')||0), limit=Number(q.get('limit')||rows.length);
+    body=rows.slice(offset,offset+limit);
+    return {ok:true,status:200,headers:new Headers({'Content-Range':body.length ? `${offset}-${offset+body.length-1}/${rows.length}` : `*/${rows.length}`}),text:async()=>JSON.stringify(body)};
+  }
   return {
     ok: true,
     status: 200,
@@ -192,6 +222,27 @@ test('Auctions includes only live auctions', async () => {
   assert.deepEqual(response.body.data.map(row => row.artwork_id), ['1']);
 });
 
+test('a warm feed and detail reflect moderation changes and return a retryable error if visibility is unavailable', async () => {
+  const feed = {limit:'100'}, detail = {id:'v41:84532:1'};
+  try {
+    for (const query of [feed,detail]) assert.equal((await callPublic(query)).statusCode,200);
+    extraHiddenWork = '1';
+    for (const query of [feed,detail]) {
+      const res = await callPublic(query);
+      assert.equal(res.statusCode,200);
+      assert.ok(res.body.data.every(row => row.artwork_id !== '1'));
+    }
+    visibilityUnavailable = true;
+    for (const query of [feed,detail]) {
+      const res = await callPublic(query);
+      assert.equal(res.statusCode,503);
+      assert.equal(res.headers['Cache-Control'],'private, no-store');
+      assert.equal(res.body.data,undefined);
+    }
+  } finally { extraHiddenWork = null; visibilityUnavailable = false; }
+  assert.ok((await callPublic(detail)).body.data.some(row => row.artwork_id === '1'));
+});
+
 test('Marketplace includes only minted active resale listings', async () => {
   const response = await callPublic({ view: 'marketplace', limit: '100' });
   assert.equal(response.statusCode, 200);
@@ -207,7 +258,7 @@ test('Collections remains unchanged', async () => {
 test('creator profile includes inactive lifecycle rows but excludes moderator-hidden rows', async () => {
   const response = await callPublic({ creator: creatorWallet, limit: '100' });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.body.data.map(row => row.artwork_id), ['1', '2', '3', '5', '6', '7']);
+  assert.deepEqual(response.body.data.map(row => row.artwork_id), ['7', '6', '5', '3', '2', '1']);
   assert.deepEqual(response.body.suppressed_artwork_ids, ['v41:84532:4']);
 });
 

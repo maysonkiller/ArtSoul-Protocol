@@ -199,6 +199,7 @@ export async function checkOrdinaryHistory(pool) {
         [chainId,coreAddress,hash(89),hash(93),hash(94),hash(95)]);
         const coverage = async (first,last) => (await reportOrdinaryDemand(partial,String(chainId),coreAddress,String(first),
             String(last),{ primaryCoverage: true })).primaryCoverage;
+        await assert.rejects(sync({ pool: partial }), /incomplete transfer evidence/);
         assert.equal(await coverage(90,94), 'incomplete', 'a missing intervening range invalidates the requested coverage');
         assert.equal(await coverage(95,95), 'incomplete', 'a restored range without its mint cannot certify primary demand');
         assert.equal((await reportOrdinaryDemand(partial,String(chainId),coreAddress,'94','94',

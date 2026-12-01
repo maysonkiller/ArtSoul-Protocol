@@ -31,7 +31,8 @@ test('ArtSoulDB exposes the complete auction API and profile uses the canonical 
   assert.match(client, /highestBidder: artwork\.auction_winner_address \|\| artwork\.current_bidder/);
   assert.match(client, /createAuction,[\s\S]*getAuctions,[\s\S]*getActiveAuctions/);
   assert.match(profile, /db\.getPublicProjectionArtworks\(options, true\)/);
-  assert.match(profile, /filterCanonicalProfileArtworks\(projected, walletAddress, galleryType\)/);
+  assert.match(profile, /const unique = projected\.creator_page \?/);
+  assert.match(profile, /filterCanonicalProfileArtworks\(unique, walletAddress, galleryType\)/);
 });
 
 test('homepage projection work starts immediately and server reads are parallel', () => {

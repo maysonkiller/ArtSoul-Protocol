@@ -1036,6 +1036,7 @@ const { useState, useEffect, useRef } = React;
                     if (artworkRequestId === artworksRequestRef.current) {
                         if (galleryAvailable) galleryCacheRef.current.set(`${normalizedAddress}:${requestedGallery}`, artworkData.items);
                         else setArtworksError('Artworks could not be loaded. Please retry.');
+                        if (galleryAvailable && artworkData.incomplete) setArtworksError('More artworks may be available beyond this selection.');
                         setMyArtworks(artworkData.items);
                         setDisplayedGallery(requestedGallery);
                         setHasSettledArtworks(galleryAvailable || Boolean(cached));
@@ -1053,7 +1054,7 @@ const { useState, useEffect, useRef } = React;
                     // screen stay, and more appear under them. Showing a spinner
                     // over content that is already correct is the staging effect
                     // this row exists to remove.
-                    if (artworkData.corpus.length >= FIRST_GALLERY_PAGE) {
+                    if (artworkData.corpus.length >= FIRST_GALLERY_PAGE || artworkData.incomplete) {
                         try {
                             const full = await fetchProfileArtworks(
                                 { wallet_address: walletAddress },
@@ -1068,6 +1069,7 @@ const { useState, useEffect, useRef } = React;
                                 && artworkRequestId === artworksRequestRef.current) {
                                 galleryCacheRef.current.set(`${normalizedAddress}:${requestedGallery}`, full.items);
                                 setMyArtworks(full.items);
+                                setArtworksError(full.incomplete ? 'More artworks may be available beyond this selection.' : null);
                                 setDiscoveryProfile(buildDiscoveryProfile(profileData, full.corpus));
                             }
                         } catch (error) {
@@ -1134,14 +1136,32 @@ const { useState, useEffect, useRef } = React;
                 const projected = rememberSuppressedArtworks(
                     await db.getPublicProjectionArtworks(options, true)
                 );
-                const filtered = filterCanonicalProfileArtworks(projected, walletAddress, galleryType);
+                let creatorPage = projected.creator_page;
+                const seenCursors = new Set();
+                const combined = [...projected];
+                // A page may be empty after moderation or lifecycle filtering.
+                // Scan at most eight pages and preserve the explicit incomplete state.
+                for (let page = 1; page < 8 && creatorPage?.has_more && combined.length < limit; page++) {
+                    const cursor = creatorPage.next_cursor;
+                    if (typeof cursor !== 'string' || seenCursors.has(cursor)) throw new Error('Invalid creator page continuation');
+                    seenCursors.add(cursor);
+                    const more = rememberSuppressedArtworks(await db.getPublicProjectionArtworks({
+                        ...options, creator_cursor: cursor, limit: limit - combined.length
+                    }, true));
+                    combined.push(...more);
+                    creatorPage = more.creator_page;
+                    if (!creatorPage) throw new Error('Creator page continuation unavailable');
+                }
+                const unique = projected.creator_page ? [...new Map(combined.filter(row => !suppressedArtworkIds.has(String(row.id).toLowerCase())).map(row => [row.id, row])).values()] : projected;
+                const filtered = filterCanonicalProfileArtworks(unique, walletAddress, galleryType);
                 const pendingIndexerArtworks = loadPendingIndexerArtworks(walletAddress, galleryType)
                     .filter(artwork => ![...artworkIdentityKeys(artwork)]
                         .some(key => suppressedArtworkIds.has(key)));
                 const corpus = sortNewestFirst(mergePendingIndexerArtworks(filtered || [], pendingIndexerArtworks));
                 return {
                     corpus,
-                    items: corpus.filter(artwork => window.ArtSoulArtworkCard?.hasSafeMedia?.(artwork) === true)
+                    items: corpus.filter(artwork => window.ArtSoulArtworkCard?.hasSafeMedia?.(artwork) === true),
+                    ...(creatorPage?.has_more ? { incomplete: true } : {})
                 };
             }
 
@@ -1186,6 +1206,7 @@ const { useState, useEffect, useRef } = React;
                         // One commit: the list and the tab it belongs to.
                         setMyArtworks(result.items);
                         setDisplayedGallery(requestedGallery);
+                        setArtworksError(result.incomplete ? 'More artworks may be available beyond this selection.' : null);
                         setHasSettledArtworks(true);
                         if (requestedGallery === 'created') setDiscoveryProfile(buildDiscoveryProfile(activeProfile, result.corpus));
                     }
@@ -1620,7 +1641,7 @@ const { useState, useEffect, useRef } = React;
                             <section className="profile-connect-state max-w-xl mx-auto p-8 text-center">
                                 <h1 className="text-2xl font-semibold mb-3">Connect your wallet to view your profile</h1>
                                 <p className="text-sm opacity-70 mb-6">Your creator, auction, sales, and collected artwork sections will appear after connection.</p>
-                                <button type="button" onClick={handleProfileConnect} className="btn-main">Connect Wallet</button>
+                                <button type="button" data-profile-connect="" onClick={handleProfileConnect} className="btn-main">Connect Wallet</button>
                             </section>
                         </main>
                     </div>
@@ -1849,6 +1870,7 @@ const { useState, useEffect, useRef } = React;
                             <div className="profile-edit-layout">
                                 {renderAvatar(true)}
                                 <div className="profile-edit-fields">
+                                    <div data-visit-slot="profile-name" hidden />
                                     <div className="profile-identity-editor">
                                             <div className="profile-detail-field">
                                                 <label htmlFor="profileName">Name</label>
@@ -1975,6 +1997,7 @@ const { useState, useEffect, useRef } = React;
                                                 </div>
                                             </section>
                                         </div>
+                                    <div data-visit-slot="profile-save" hidden />
                                     <div className="profile-actions mt-4 flex gap-3 flex-wrap">
                                             <>
                                                 <button onClick={saveProfile} className="btn-main">

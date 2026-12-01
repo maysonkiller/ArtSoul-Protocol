@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import test from 'node:test';
 import { verifyMainnetCatalog } from '../scripts/verify-mainnet-catalog.mjs';
 import { loadMonitorConfig } from '../scripts/check-indexer-health.mjs';
@@ -66,7 +66,7 @@ test('pre-smoke check reads the ordinary public catalog after verifying its main
             ARTSOUL_MONITOR_EXPECTED_CONFIRMATION_DEPTH: '3', ARTSOUL_MONITOR_EXPECTED_CORE_ADDRESS: core};
         const command = ['scripts/verify-mainnet-catalog.mjs', origin, core, String(deployed), '--worker-health'];
         const {stdout} = await promisify(execFile)(process.execPath, command, {env, windowsHide: true});
-        assert.match(stdout, /rpcHead: 178/);
+        assert.match(stripVTControlCharacters(stdout), /rpcHead: 178/);
         assert.deepEqual(calls.splice(0), [['GET','/api/public/indexer-status'],['GET','/api/public/artworks'],['GET','/health']]);
         const workerMonitor = loadMonitorConfig(env);
         const initial = {...worker.indexer};
@@ -92,6 +92,7 @@ test('pre-smoke check reads the ordinary public catalog after verifying its main
     });
 
     await t.test('the real public indexer formatter cannot establish mainnet readiness without a running deployment', async () => {
+        calls.length = 0;
         current = fixture();
         current.status.chains = buildChainStatus([], {});
         await assert.rejects(verify(), /sole product chain|Unexpected indexer Core|projection is unavailable/);

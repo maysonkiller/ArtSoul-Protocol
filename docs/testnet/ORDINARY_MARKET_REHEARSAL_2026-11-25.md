@@ -183,6 +183,8 @@ For a direct signed `processRefunds` call, one additional read reports the immut
 node scripts/read-ordinary-outbid-refund.mjs docs/testnet/ordinary-auction-1-settlement.json --batch PROCESSING_TX
 ```
 
+In the batch report, `matchesReviewedLimits` checks the configuration. `fullReviewedBatchObserved` also requires eight processed entries in this receipt. `refundAmountsWei` totals the processed, delivered and credited-for-withdrawal amounts in decimal wei. A later withdrawal needs its own receipt. Transaction fees appear under `fees`.
+
 The approved limits are eight **entries** per call and a 30,000-gas **argument** to each value-carrying EVM call. A creditor can appear more than once. A public receipt measures the whole transaction and records each outcome. It cannot measure gas actually consumed by an individual recipient. In the local EVM the contract received a request for eight, processed two distinct creditors, delivered one payment, recorded one withdrawable credit and consumed 102,432 execution gas for the batch. A full eight-entry signed public batch and measured on-chain fees remain open.
 
 ### Second work for the two-collector test
@@ -225,6 +227,14 @@ node scripts/read-ordinary-outbid-refund.mjs docs/testnet/ordinary-auction-1-set
 
 The discovery read reported `pending-at-finality` through block 64,464,037 (`0xdf6c2ae816e730bdcf01c41105cce1eeb285313322cc7d5e62d2c7063f674644`). Once the cursor passes entry 0, each provider searches historical cursor values and reads the matching event in a single block. The receipt reader checks the block, contract, creditor, amount and whether the payment was delivered or credited for withdrawal. Its `processed.transactionHash` can also be used for the batch fee report above.
 
+On November 28 both public nodes confirmed the successful
+[close of auction 2](https://sepolia.basescan.org/tx/0x8eb7f91eab8c04de95ab0fb77cacf6ebfd53992cc1a0eae7cf9655360cb9f56f)
+at finalized block 64,653,800. In the subsequent
+[refund transaction](https://sepolia.basescan.org/tx/0x3d29f64d08d18a541a0d1d50b294f3a769165758c35f17735e3587121684dd70)
+both nodes returned `OutbidRefundProcessed(2, 0, creditor, 10000000000000000, true)`
+from the reviewed Core at block 64,663,558. The first bidder received 0.01
+test ETH directly. This is a single-entry refund.
+
 ### Restoring the first hosted sale
 
 A read-only, data-only PostgreSQL export included just the three private issuer, sale and credit tables. Its archive contained three table-data entries and occupied 2,540 bytes. Restoring into an empty local database with migrations 018 and 023 reproduced every field of the hosted issuer, finalized sale and allocations. The source and restored tables each had one row. The temporary database and local export were removed after comparison. This drill covers that sale. A full catalog and indexer recovery still requires its own release rehearsal.
@@ -264,6 +274,8 @@ On November 27, hosted ArtSoul Supabase retained exactly two single-block ranges
 ### Previewing the hosted checkpoint
 
 The private rehearsal starts at the first mint block, 64,039,544. Use its recorded predecessor when reading this store. The [worker](../../scripts/sync-ordinary-history.mjs) opens short read-only database transactions around the checkpoint reads. It releases the connection while checking both RPCs, then rechecks the checkpoint and preceding token owners before returning the preview. A changed checkpoint requires a fresh read.
+
+Before resuming from a stored checkpoint, the worker compares transfer counts and increases in mint supply with retained transfers for the issuer's two most recent ranges. The latest range must link to its predecessor by height, hash, supply and origin. If either check fails, reconcile the restored evidence before resuming. Use the market coverage report over the full pilot interval to check earlier ranges, paid mints, credits and Core resales.
 
 ```powershell
 $env:ARTSOUL_ORDINARY_RANGE_BLOCKS = '100'

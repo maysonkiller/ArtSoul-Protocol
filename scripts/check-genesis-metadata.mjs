@@ -1,34 +1,38 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { Interface } from 'ethers';
-import { fetchArtworkResource } from '../src/api/safe-artwork-fetch.js';
+import { allowedArtworkUrl, fetchArtworkResource } from '../src/api/safe-artwork-fetch.js';
 import { MAX_ARTWORK_UPLOAD_BYTES, MAX_METADATA_BYTES } from '../src/config/upload-policy.js';
-import { parseTokenMetadata } from './check-collection-metadata.mjs';
+import { safeUrl } from '../src/features/collections/launch-config.js';
 import { readReviewedFile } from './security/read-reviewed-file.mjs';
-import { verifyGenesisGrants } from './verify-genesis-grants.mjs';
-import { confirmFinalizedBlock, finalizedBlock, readRpc } from './verify-treasury-safes.mjs';
 
 const directory = /^ipfs:\/\/bafybei[a-h][a-z2-7]{50}[aeimquy4]\/$/;
-const sha256 = data => createHash('sha256').update(data).digest('hex');
-const tokenViews = new Interface([
-    'function tokenURI(uint256) view returns (string)',
-    'function ownerOf(uint256) view returns (address)',
-    'function locked(uint256) view returns (bool)'
-]);
+export const sha256 = data => createHash('sha256').update(data).digest('hex');
+export function isGenesisMetadataPrefix(prefix) {
+    return typeof prefix === 'string' && prefix.length === 67 && directory.test(prefix);
+}
 
 export async function checkGenesisMetadata(prefix, tokenId, files, { published = false } = {}) {
-    if (typeof prefix !== 'string' || prefix.length !== 67 || !directory.test(prefix)) {
+    if (!isGenesisMetadataPrefix(prefix)) {
         throw new Error('Genesis requires an IPFS CIDv1 DAG-PB SHA2-256 directory root');
     }
     if (typeof tokenId !== 'string' || !/^(0|[1-9]\d{0,3})$/.test(tokenId) || String(Number(tokenId)) !== tokenId) {
         throw new Error('Choose a Genesis serial from 0 through 9999');
     }
     const metadataBytes = await readReviewedFile(files.metadata, MAX_METADATA_BYTES);
-    const metadata = parseTokenMetadata(metadataBytes, tokenId);
+    let metadata;
+    try {
+        metadata = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(metadataBytes));
+    } catch {
+        throw new Error(`Token ${tokenId} returned invalid UTF-8 or JSON.`);
+    }
+    if (typeof metadata?.name !== 'string' || !metadata.name.trim()) {
+        throw new Error(`Token ${tokenId} must provide a JSON object with a display name.`);
+    }
     for (const field of ['image', 'animation_url']) {
         const uri = metadata[field];
-        if (typeof uri !== 'string' || !uri.startsWith('ipfs://') || /[?#]/.test(uri) ||
+        if (typeof uri !== 'string' || !uri.startsWith('ipfs://') || /[\s\\?#]/.test(uri) ||
+            !safeUrl(uri, true) || !allowedArtworkUrl(uri) ||
             uri.split('/').some(segment => ['.', '..'].includes(decodeURIComponent(segment)))) {
             throw new Error(`Genesis ${field} must reference immutable IPFS content`);
         }
@@ -56,6 +60,15 @@ export async function checkGenesisMetadata(prefix, tokenId, files, { published =
 
 // A directory check alone cannot establish which media the issued token points to.
 export async function checkIssuedGenesisMedia(review, hash, prefix, tokenId, files, providers) {
+    // Offline media preparation has no chain or ABI dependency.
+    const { Interface } = await import('ethers');
+    const { verifyGenesisGrants } = await import('./verify-genesis-grants.mjs');
+    const { confirmFinalizedBlock, finalizedBlock } = await import('./verify-treasury-safes.mjs');
+    const tokenViews = new Interface([
+        'function tokenURI(uint256) view returns (string)',
+        'function ownerOf(uint256) view returns (address)',
+        'function locked(uint256) view returns (bool)'
+    ]);
     const proof = await verifyGenesisGrants(review, hash, providers);
     const grant = proof.grants.find(entry => String(entry.tokenId) === tokenId);
     if (!grant) throw new Error('The reviewed receipt does not grant this Genesis serial');
@@ -84,10 +97,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             throw new Error('Usage: node scripts/check-genesis-metadata.mjs <ipfs-prefix> <id> <metadata-file> <image-file> <animation-file> [--published | --issued reviewed-grants.json TX_HASH]');
         }
         const files = { metadata, image, animation_url: animation };
-        const result = mode === '--issued'
-            ? await checkIssuedGenesisMedia(JSON.parse(await readFile(extra[0], 'utf8')), extra[1], prefix, id, files,
-                [process.env.ARTSOUL_CUSTODY_RPC_URL, process.env.ARTSOUL_CUSTODY_RPC_CHECK_URL].map(readRpc))
-            : await checkGenesisMetadata(prefix, id, files, { published: mode === '--published' });
+        let result;
+        if (mode === '--issued') {
+            const { readRpc } = await import('./verify-treasury-safes.mjs');
+            result = await checkIssuedGenesisMedia(JSON.parse(await readFile(extra[0], 'utf8')), extra[1], prefix, id, files,
+                [process.env.ARTSOUL_CUSTODY_RPC_URL, process.env.ARTSOUL_CUSTODY_RPC_CHECK_URL].map(readRpc));
+        } else {
+            result = await checkGenesisMetadata(prefix, id, files, { published: mode === '--published' });
+        }
         console.log(JSON.stringify(result, null, 2));
     } catch (error) {
         console.error(error.message);

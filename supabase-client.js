@@ -391,6 +391,7 @@ async function getPublicProjectionArtworks(options = {}, throwOnUnavailable = fa
             : [];
         const rows = await applyConfirmedAuctionUpdates(Array.isArray(result.data) ? result.data : [], options, suppressed);
         rows.public_metrics = result.public_metrics || null;
+        if (result.creator_page) rows.creator_page = result.creator_page;
         return rows;
     } catch (error) {
         console.warn('[ArtSoulDB] V4.1 projection feed unavailable:', error.message);
@@ -419,14 +420,31 @@ async function getLiveAuctionActivity({ chain_id, auction_id, after_block, after
     }
 }
 
-async function getArtworkProvenance({ chain_id, artwork_id } = {}) {
+function provenanceAddress(value) {
+    return typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value) && !/^0x0{40}$/i.test(value)
+        ? value.toLowerCase() : null;
+}
+
+async function getArtworkProvenance(artwork = {}) {
+    const { chain_id, artwork_id } = artwork;
     if (!chain_id || !artwork_id) return null;
 
+    const query = { chain_id, artwork_id };
+    const scoped = Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address');
+    if (scoped) {
+        query.core_address = provenanceAddress(artwork.core_address);
+        query.nft_address = provenanceAddress(artwork.nft_address);
+        if (!query.core_address || !query.nft_address || query.core_address === query.nft_address ||
+            (typeof artwork_id !== 'string' && !Number.isSafeInteger(artwork_id)) ||
+            !/^[1-9][0-9]{0,77}$/.test(artwork_id) || BigInt(artwork_id) >= 2n ** 256n) return null;
+    }
     try {
-        return await backendRead(`/api/public/artwork-provenance${buildQuery({
-            chain_id,
-            artwork_id
-        })}`);
+        const history = await backendRead(`/api/public/artwork-provenance${buildQuery(query)}`);
+        if (scoped && (history?.success !== true || !Array.isArray(history.events) || typeof history.complete !== 'boolean' ||
+            history.chain_id !== Number(chain_id) || history.artwork_id !== String(artwork_id) ||
+            provenanceAddress(history.core_address) !== query.core_address ||
+            provenanceAddress(history.nft_address) !== query.nft_address)) return null;
+        return history;
     } catch (error) {
         console.warn('[ArtSoulDB] Provenance timeline unavailable:', error.message);
         return null;

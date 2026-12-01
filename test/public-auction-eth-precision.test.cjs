@@ -53,6 +53,7 @@ function endpoint(name, amount, bidAmounts = [amount], configure, requests = [])
     .replace('export default async function handler', 'this.handler = async function handler')
     .replace(/^export (?!default)/gm, '');
   const context = vm.createContext({
+    setTimeout, clearTimeout,
     process: { env: {} }, console: { warn() {}, error() {}, log() {} },
     allowMethods: () => true,
     PUBLIC_PROFILE_SOURCE: 'public_profile_content',

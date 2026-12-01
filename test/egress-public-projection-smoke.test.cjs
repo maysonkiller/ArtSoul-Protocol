@@ -104,7 +104,7 @@ function fakeRes() {
   };
 }
 
-test('full-feed metadata and identities start before an unrelated slow lifecycle table finishes', async () => {
+test('full-feed identities start early and selected metadata waits for lifecycle selection', async () => {
   let release, metadataReads = 0;
   const slow = new Promise(resolve => {release = resolve;});
   const {handler, calls} = loadHandler({beforeRead: table => table === 'v41_bids' ? slow : undefined,
@@ -114,7 +114,8 @@ test('full-feed metadata and identities start before an unrelated slow lifecycle
   const earlyMetadata = metadataReads, earlyIdentity = calls.some(path => tableOf(path) === 'public_profile_content');
   assert.equal(res.body, null, 'unresolved lifecycle data is not skipped');
   release(); await work;
-  assert.equal(earlyMetadata, 1);
+  assert.equal(earlyMetadata, 0, 'no unselected metadata is fetched before lifecycle selection');
+  assert.equal(metadataReads, 1, 'the selected card is hydrated after selection');
   assert.equal(earlyIdentity, true);
   assert.equal(res.body.data[0].title, 'Parallel metadata');
   assert.equal(res.body.public_metrics.auctions_completed, 8);

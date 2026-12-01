@@ -16,6 +16,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
+const { sendError } = require('../src/api/backend.js');
+const { assertWarmProjectionReads } = require('./helpers/warm-projection-reads.cjs');
 
 const FUTURE_ISO = '2099-01-01T00:00:00.000Z';
 const ETH = '000000000000000000'; // 1 ETH in wei = '1' + ETH
@@ -219,7 +221,7 @@ function loadHandler({ fixtures = FIXTURES, calls = [], tableRead, metadataRead 
     readArtworkAuraKinds: async () => new Map(),
     recheckNftOwnership: async () => null,
     readWithNftOwnershipRetry: operation => operation(),
-    sendError: (res, error) => res.status(500).json({ error: String((error && error.message) || error) }),
+    sendError,
     supabaseRest,
     validateArtworkId: (value) => { const s = String(value ?? '').trim(); return s || null; },
     getModerationAccess: async () => ({ canModerate: false }),
@@ -375,6 +377,40 @@ test('hidden artwork direct lookup stays suppressed for non-staff viewers', asyn
   assert.ok(body.suppressed_artwork_ids.includes('v41:84532:9'));
 });
 
+test('warm public reads respect chain-specific hides and fail closed on malformed visibility', async () => {
+  const id = 'v41:11155111:4';
+  for (const query of [{}, { id }]) {
+    const fixtures = structuredClone(FIXTURES);
+    const decision = { chain_id: 11155111, artwork_id: '4', hidden: false };
+    fixtures.artwork_moderation_visibility.push(decision);
+    const handler = loadHandler({ fixtures });
+    const read = async (status) => {
+      const res = fakeRes();
+      await handler({ query }, res);
+      assert.equal(res.statusCode, status);
+      assert.equal(res.headers['cache-control'], 'private, no-store');
+      return res.body;
+    };
+
+    cardById(await read(200), id);
+    decision.hidden = true;
+    const hidden = await read(200);
+    assert.ok(hidden.suppressed_artwork_ids.includes(id));
+    assert.ok(hidden.data.every(card => card.id !== id));
+    if (!query.id) cardById(hidden, 'v41:84532:4');
+
+    decision.hidden = null;
+    const unavailable = await read(503);
+    assert.equal(unavailable.error, 'ARTWORKS_UNAVAILABLE');
+    assert.equal(unavailable.data, undefined);
+
+    decision.hidden = false;
+    const restored = await read(200);
+    cardById(restored, id);
+    assert.ok(!restored.suppressed_artwork_ids.includes(id));
+  }
+});
+
 test('cards carry the creator public nickname from one batched profiles lookup', async () => {
   const body = await projectCards();
   const card = cardById(body, 'v41:84532:1');
@@ -434,8 +470,9 @@ test('warm feed and exact caches refresh hidden/restored profile content without
     };
     const id = query.id === 'v41:11155111:4' ? query.id : 'v41:84532:6';
     const original = cardById(await read(), id);
+    const scope = query.id ? [original] : fixtures.v41_artworks;
     assert.equal(original.creator_name, 'soulpainter');
-    const lifecycleCalls = calls.filter(path => !path.startsWith('public_profile_content?'));
+    const lifecycleCalls = calls.filter(path => path.startsWith('v41_'));
     assert.equal(calls.filter(path => path.startsWith('public_profile_content?')).length, 1, 'a fresh projection reads identities only once');
     const originalProfiles = structuredClone(fixtures.public_profile_content);
     fixtures.public_profile_content = fixtures.public_profile_content.map(row => ({ ...row, username: null, avatar_url: null }));
@@ -443,8 +480,7 @@ test('warm feed and exact caches refresh hidden/restored profile content without
     const hidden = cardById(await read(), id);
     assert.equal(hidden.creator_name, null);
     assert.equal(original.creator_name, 'soulpainter', 'refresh never mutates an already returned response');
-    assert.equal(calls.length, 1, 'warm read only refreshes one public identity batch');
-    assert.match(calls[0], /^public_profile_content\?/);
+    assertWarmProjectionReads(calls, scope);
     assert.equal(hidden.current_owner_address, original.current_owner_address);
     assert.equal(hidden.status, original.status);
     if (query.id) {
@@ -463,7 +499,7 @@ test('warm feed and exact caches refresh hidden/restored profile content without
     const restored = cardById(await read(), id);
     assert.equal(restored.creator_name, 'soulpainter');
     if (query.id) assert.equal(restored.creator_avatar_url, CREATOR_AVATAR);
-    assert.equal(calls.length, 1);
+    assertWarmProjectionReads(calls, scope);
     assert.ok(lifecycleCalls.length > 1, 'the fixture exercises an expensive lifecycle snapshot');
   }
 });
@@ -481,7 +517,9 @@ test('warm identity lookup failures remove cached content and recover without an
       assert.equal(res.statusCode, 200);
       return res.body;
     };
-    assert.equal(cardById(await read(), 'v41:84532:6').creator_name, 'soulpainter');
+    const original = cardById(await read(), 'v41:84532:6');
+    const scope = query.id ? [original] : FIXTURES.v41_artworks;
+    assert.equal(original.creator_name, 'soulpainter');
     unavailable = true;
     calls.length = 0;
     const failed = await read(), card = cardById(failed, 'v41:84532:6');
@@ -490,11 +528,13 @@ test('warm identity lookup failures remove cached content and recover without an
     if (query.id) assert.equal(card.creator_avatar_url, null);
     assert.ok(failed.warnings.some(warning => warning.table === 'public_profile_content'));
     assert.doesNotMatch(JSON.stringify(failed), /soulpainter|cdn\.example\/owner|private diagnostic/);
-    assert.equal(calls.length, 1);
+    assertWarmProjectionReads(calls, scope);
     unavailable = false;
+    calls.length = 0;
     const recovered = await read();
     assert.equal(cardById(recovered, 'v41:84532:6').creator_name, 'soulpainter');
     assert.equal(recovered.warnings.some(warning => warning.table === 'public_profile_content'), false);
+    assertWarmProjectionReads(calls, scope);
   }
 });
 
@@ -515,7 +555,7 @@ test('cached direct identities retain pending bidder roles and explicit missing 
   assert.equal(card.ownership_profiles[PENDING_WINNER.toLowerCase()], null);
   assert.equal(card.auction_winner_address, null);
   assert.equal(card.current_owner_address, null);
-  assert.equal(calls.length, 1);
+  assertWarmProjectionReads(calls, [card]);
 });
 
 test('exact ownership identities include the pending highest bidder without inventing settled roles',async()=>{

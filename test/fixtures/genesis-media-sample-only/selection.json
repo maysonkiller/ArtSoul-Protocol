@@ -1,0 +1,18 @@
+{
+  "purpose": "sample-only",
+  "metadataPrefix": "ipfs://bafybeig3uzemlnwi72ac3u6r7zk666i362xla5wjttt6343kcg4zmfwfjm/",
+  "tokens": [
+    {
+      "tokenId": 201,
+      "category": "Community",
+      "imageFile": "sample-only.png",
+      "animationFile": "sample-only.gif"
+    },
+    {
+      "tokenId": 0,
+      "category": "Founder",
+      "imageFile": "sample-only.png",
+      "animationFile": "sample-only.gif"
+    }
+  ]
+}

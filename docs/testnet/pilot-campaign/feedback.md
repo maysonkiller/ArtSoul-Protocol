@@ -1,0 +1,41 @@
+# Report a pilot observation
+
+Send ordinary help requests in the private invitation thread. For a reproducible product defect, use the canonical issue form with a sanitized report or give the operator the slip below. The operator can file a redacted issue if GitHub is unavailable to a tester. Link the journey and environment and keep the private roster separate. [Bug form](https://github.com/maysonkiller/ArtSoul-Protocol/issues/new?template=controlled-beta-bug.yml) | [Canonical fallback template](../BUG_REPORT_TEMPLATE.md)
+
+## Copyable feedback slip
+
+```text
+Role / day / assigned journey:
+UTC time and public page URL (strip private query parameters):
+Accepted build SHA or deployment reference supplied by operator:
+Device model, OS/version, browser/version, wallet app/version or guest:
+Theme, reduced motion, viewport or orientation if relevant:
+Expected chain ID / wallet-confirmed chain ID:
+Approved public Core + paired NFT issuer / observed recipient or emitter:
+Work link / artwork ID / auction ID / token ID if applicable:
+Starting state (fresh visit, skipped, resumed, connected, account changed):
+Exact step and visible control:
+1. Starting from this page, I ...
+2. I selected ...
+3. After returning or refreshing, I ...
+Expected result:
+Actual result / exact visible error:
+Frequency (e.g. 2 of 2), impact, safe recovery tried:
+Public transaction hash(es) and status / finalized block if applicable:
+Optional redacted screenshot, timeline or error excerpt:
+Suggested P1/P2/P3 and private case reference if one exists:
+```
+
+For an unsigned task, write “guest” or “local draft” and “no transaction” in the chain/issuer/hash fields as applicable. A declined prompt can have a chain and intended recipient but no hash. For a pending transaction, mark it pending and add the finalized result later. If the build or issuer is unknown, say “unknown” and ask the operator to fill it in. A fictional draft report reads “In Review, I saved my draft in this browser, reloaded, and used Load saved draft. I expected my edited supply of 12 and saw 10. Two of two attempts, no transaction.”
+
+## Triage and pause
+
+| Priority | What qualifies | First response |
+| --- | --- | --- |
+| P1 | A write is offered or submitted on the wrong chain, to the wrong issuer or recipient, or for the wrong amount. Unauthorized request, unsafe retry, broken supported core journey, stuck test funds, wrong owner, missing or duplicate payment/refund, or incorrect economic display. Suspected exposure also triggers a pause. | Tester declines or stops. Operator pauses invitations and active testing, records UTC time, build, scope and private case ID, and alerts assigned testers in the private channel. Keep evidence and hold while any P1 is open. |
+| P2 | An important defect with a demonstrated safe workaround, such as a stale view that recovers after refresh and agrees with the receipt. | Assign an owner, record the workaround and retest on the affected build/device before the next window. Escalate on any uncertainty about funds, ownership or safe retry. |
+| P3 | Nonblocking copy, spacing or discoverability issue. | Record the exact control, expected wording or action, and device. Group for review. Separate requests to change protocol rules from defects. |
+
+Private security, privacy, copyright and credential reports go to the operator, never to a public issue or community thread. Use **Report** on affected artwork for a complaint, or the published contact if the form is unavailable. Redact private keys, seed phrases, signatures, wallet sessions, account identifiers, RPC keys and private URLs from evidence. Preserve only the case reference in the cohort log. [Help and contact](https://artsoulprotocol.com/docs-protocol#support) | [Published security contact](https://artsoulprotocol.com/.well-known/security.txt) | [Security mailbox](mailto:artsoulprotocol@gmail.com?subject=Security%20report)
+
+The operator checks the expected build and pair first, then compares the receipt with the indexer and the same screen. Record whether the cause is a wallet limitation, network incident, product defect or change request. Assign a retest owner and update the reporter in the original channel. A monitor outage, unsafe indexer state or loss of staffed support also pauses the window. Resume requires a recorded owner/operator decision, working coverage, reconciled receipts, a passing retest of the affected journey, and zero open P1s. Replacing a contract requires fresh end-to-end evidence on the new pair. [Beta triage](../../runbooks/B4_BETA_DEFECT_TRIAGE.md) | [Pause conditions](../CONTROLLED_BETA_ENTRY.md#7-pause-conditions)
