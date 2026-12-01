@@ -38,12 +38,11 @@ test('the opening read asks for one page, not the whole corpus', () => {
   );
 });
 
-test('a full first page is read again without a bound', () => {
-  // A short page cannot tell a full gallery from a short one, so the follow-up
-  // has to be conditional on the page filling rather than on a count nobody has.
+test('a full or incomplete first page triggers the bounded corpus follow-up', () => {
+  // A full first page or an explicitly incomplete page requires the follow-up.
   assert.match(
     source,
-    /if \(artworkData\.corpus\.length >= FIRST_GALLERY_PAGE\)/,
+    /if \(artworkData\.corpus\.length >= FIRST_GALLERY_PAGE \|\| artworkData\.incomplete\)/,
     'the remainder must be fetched when the first page fills'
   );
   assert.match(
@@ -56,7 +55,7 @@ test('a full first page is read again without a bound', () => {
 test('the follow-up never shows a loading state over content that is already correct', () => {
   // Showing a spinner over cards that are already right is the staging effect
   // this row exists to remove, so the second read must not set the flag.
-  const start = source.indexOf('if (artworkData.corpus.length >= FIRST_GALLERY_PAGE)');
+  const start = source.indexOf('if (artworkData.corpus.length >= FIRST_GALLERY_PAGE || artworkData.incomplete)');
   assert.notEqual(start, -1);
   const block = source.slice(start, start + 1800);
 
@@ -69,7 +68,7 @@ test('a slower remainder cannot overwrite a newer profile or a newer tab', () =>
   // an older response cannot replace a newer one. A read that starts before a
   // tab switch and lands after it has to lose, and this is the one read that
   // lands well after its own frame.
-  const start = source.indexOf('if (artworkData.corpus.length >= FIRST_GALLERY_PAGE)');
+  const start = source.indexOf('if (artworkData.corpus.length >= FIRST_GALLERY_PAGE || artworkData.incomplete)');
   const block = source.slice(start, start + 1800);
 
   assert.match(block, /requestId === profileRequestRef\.current/, 'the profile generation must be rechecked');
@@ -91,7 +90,7 @@ test('the discovery profile is rebuilt from the full corpus, not the first page'
   // Trust and discovery signals are computed from the corpus. Leaving them on a
   // 24-item sample would make a quiet, permanent accuracy defect out of a
   // presentation fix.
-  const start = source.indexOf('if (artworkData.corpus.length >= FIRST_GALLERY_PAGE)');
+  const start = source.indexOf('if (artworkData.corpus.length >= FIRST_GALLERY_PAGE || artworkData.incomplete)');
   const block = source.slice(start, start + 1800);
 
   assert.match(

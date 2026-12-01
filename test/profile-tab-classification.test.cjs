@@ -7,7 +7,8 @@ const profile = fs.readFileSync('profile.html', 'utf8') + fs.readFileSync('src/e
 test('profile tabs use strict lifecycle and ownership predicates', () => {
   assert.match(profile, /isLiveAuction\?\.\(artwork\) === true/);
   assert.match(profile, /isMintedArtwork\(artwork\) &&[\s\S]*current_owner_address[\s\S]*creator_id \|\| artwork\.creator/);
-  assert.match(profile, /filterCanonicalProfileArtworks\(projected, walletAddress, galleryType\)/);
+  assert.match(profile, /const unique = projected\.creator_page \?/);
+  assert.match(profile, /filterCanonicalProfileArtworks\(unique, walletAddress, galleryType\)/);
   assert.match(profile, /galleryType === 'auction'/);
   assert.match(profile, /galleryType === 'sold'/);
   assert.match(profile, /galleryType === 'owned' \|\| galleryType === 'collected'/);

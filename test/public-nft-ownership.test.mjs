@@ -43,15 +43,17 @@ const fixture = () => ({
 test('public handlers send nothing before the whole-read retry guard completes', async () => {
   for (const file of ['artworks.js','artwork-provenance.js']) {
     const source = readFileSync(new URL(`../src/api/routes/public/${file}`, import.meta.url), 'utf8');
+    let completedInnerRead = false;
     const scope = {
       process: {env: {ARTSOUL_AURA_SOURCES_ENABLED: 'true'}},
       withCatalogMintOrigins: async cards => cards,
       allowMethods: () => true, PUBLIC_CHAIN_IDS: new Set([84532]), CANONICAL_PUBLIC_CHAIN_ID: 84532,
-      PROJECTION_CACHE_MS: 30000, parseDirectLookup: () => null, protocolId: () => '', validateArtworkId: () => null,
+      PROJECTION_CACHE_MS: 30000, parseDirectLookup: () => null, parseCreatorScope: () => null, protocolId: () => '', validateArtworkId: () => null,
       getProjectionSnapshot: async () => ({ cards: [], bids: new Map(), diagnostics: {}, warnings: [], publicMetrics: null, ownership: null }),
       filterCards: cards => cards, recheckNftOwnership: async () => null,
       readWithNftOwnershipRetry: async operation => {
         await operation();
+        completedInnerRead = true;
         throw Object.assign(new Error('Configuration changed after the retry completed'), { statusCode: 503, code: 'NFT_OWNERSHIP_UNAVAILABLE' });
       },
       sendError: (res, error) => res.status(error.statusCode).json({ error: error.code })
@@ -61,6 +63,7 @@ test('public handlers send nothing before the whole-read retry guard completes',
     const res = response(), sent = [];
     res.json = function(body) { sent.push({ status: this.statusCode, body }); return this; };
     await scope.handler(request(), res);
+    assert.equal(completedInnerRead, true, `${file} must reach the outer retry boundary`);
     assert.equal(sent.length, 1, file);
     assert.equal(sent[0].status, 503, file); assert.equal(sent[0].body.error, 'NFT_OWNERSHIP_UNAVAILABLE');
     assert.equal(res.headers['cache-control'], 'private, no-store');

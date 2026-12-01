@@ -1205,8 +1205,8 @@ const { useState, useEffect, useRef } = React;
                         galleryCacheRef.current.set(cacheKey, result.items);
                         // One commit: the list and the tab it belongs to.
                         setMyArtworks(result.items);
-                        setArtworksError(result.incomplete ? 'More artworks may be available beyond this selection.' : null);
                         setDisplayedGallery(requestedGallery);
+                        setArtworksError(result.incomplete ? 'More artworks may be available beyond this selection.' : null);
                         setHasSettledArtworks(true);
                         if (requestedGallery === 'created') setDiscoveryProfile(buildDiscoveryProfile(activeProfile, result.corpus));
                     }
