@@ -596,7 +596,7 @@ test('every contract write entry point calls the shared Base Sepolia guard first
   // The guard itself verifies the live provider chain, not just a flag.
   const guard = contractsSource.slice(
     contractsSource.indexOf('async ensureBaseSepoliaWrite('),
-    contractsSource.indexOf('isZeroAddress(')
+    contractsSource.indexOf('\n    isZeroAddress(')
   );
   assert.match(guard, /getNetwork\(\)/);
   assert.match(guard, /CONTRACTS\.baseSepolia\.chainId/);

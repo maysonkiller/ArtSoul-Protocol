@@ -92,6 +92,20 @@ test('an indexed auction completes the flow when the wallet receipt promise stay
   assert.equal(reads, 2);
 });
 
+test('ordinary publication never confirms an auction using an older catalog with the same artwork number', async () => {
+  const { waitForAuctionConfirmation } = loadWaiter();
+  let time = 0, reads = 0;
+  const options = {receiptOnly:true,chainId:84532,artworkId:'7',txHash:'0xsubmitted',timeoutMs:20,pollIntervalMs:5,
+    now:() => time,sleep:async ms => {time+=ms;},
+    readProjection:async () => {reads++; return {artwork_id:'7',active_auction_id:'4'};}};
+  await assert.rejects(waitForAuctionConfirmation({...options,transactionPromise:new Promise(() => {})}),
+      {code:'AUCTION_CONFIRMATION_PENDING'});
+  assert.equal(reads,0);
+  assert.equal(await waitForAuctionConfirmation({...options,transactionPromise:Promise.resolve('0xreceipt')}),'0xreceipt');
+  await assert.rejects(waitForAuctionConfirmation({...options,transactionPromise:Promise.reject(Error('receipt unavailable'))}),
+      error => error.code === 'AUCTION_CONFIRMATION_PENDING' && error.txHash === '0xsubmitted' && error.cause.message === 'receipt unavailable');
+});
+
 test('indexer proof wins over a wallet-provider wait rejection after submission', async () => {
   const { waitForAuctionConfirmation } = loadWaiter();
   const hash = await waitForAuctionConfirmation({
@@ -177,6 +191,12 @@ test('confirmed registration keeps its network when the wallet switches before n
   assert.match(extractFunction('handleUpload'), /openRegisteredArtwork\(result\.artworkId\)/);
   sandbox.openRegisteredArtwork('7');
   assert.equal(window.destination, '/artwork/7?published=1');
+  const issuer = {core_address:'0x'+'ab'.repeat(20),nft_address:'0x'+'cd'.repeat(20)};
+  window.ArtSoulContracts.getConfiguredOrdinaryIssuer = () => issuer;
+  sandbox.openRegisteredArtwork('7');
+  assert.equal(window.destination, `/artwork/7?core_address=${issuer.core_address}&nft_address=${issuer.nft_address}&published=1`);
+  vm.runInContext(extractFunction('savePendingArtwork'), sandbox);
+  assert.equal(sandbox.savePendingArtwork(pending),pending,'a qualified publication does not enter the bare-ID profile cache');
 });
 
 test('Publish stays clickable and explains what is blocking it', () => {

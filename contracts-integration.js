@@ -209,6 +209,36 @@ function wrapProviderForWalletApprovals(rawProvider) {
 
 const CONTRACTS = buildContractConfig(globalThis.ARTSOUL_CONTRACTS);
 
+// Only this receipt-verified Base Sepolia pair uses the ordinary market ABI.
+// The public catalog remains on its configured deployment.
+const ORDINARY_ISSUER = Object.freeze({
+    core_address: '0xc4b756b6e3714e4bab6e7dd4965400f390403cd2',
+    nft_address: '0x810dd5459c9cc5d82f13f8d52545a654ec0bbe4c'
+});
+const ORDINARY_CORE_ABI = [
+    'function nft() view returns (address)',
+    'function works(uint256) view returns (address creator,string metadataURI,uint256 activeAuction,uint256 floor)',
+    'function auctions(uint256) view returns (uint256 artworkId,uint256 startPrice,uint256 originalEnd,uint256 end,uint256 deadline,address highestBidder,uint256 price,uint256 deposit,uint8 state,address firstCollector)',
+    'function registerArtwork(string) returns (uint256)',
+    'function createAuction(uint256,uint256,uint256) returns (uint256)',
+    'function minimumBid(uint256) view returns (uint256)',
+    'function requiredDepositForBid(uint256) pure returns (uint256)',
+    'function dueAuctionAction(uint256) view returns (uint8)',
+    'function placeBid(uint256,uint256) payable',
+    'function closeAuction(uint256)',
+    'function settleAuction(uint256) payable returns (uint256)',
+    'function finalizeDefault(uint256)',
+    'function credits(address) view returns (uint256)',
+    'function withdraw()',
+    'event ArtworkRegistered(uint256 indexed artworkId,address indexed creator,string metadataURI)',
+    'event AuctionOpened(uint256 indexed auctionId,uint256 indexed artworkId,uint256 startPrice,uint256 end)',
+    'event BidAccepted(uint256 indexed auctionId,address indexed bidder,uint256 price,uint256 deposit)',
+    'event AuctionExtended(uint256 indexed auctionId,uint256 oldEnd,uint256 newEnd)',
+    'event AuctionClosed(uint256 indexed auctionId,address indexed winner,uint256 deadline)',
+    'event AuctionSettled(uint256 indexed auctionId,uint256 indexed artworkId,uint256 tokenId,uint256 price)',
+    'event AuctionDefaulted(uint256 indexed auctionId,address indexed winner,uint256 deposit)'
+];
+
 const NFT_ABI = [
     'function totalSupply() view returns (uint256)',
     'function ownerOf(uint256 tokenId) view returns (address)',
@@ -285,6 +315,18 @@ class ArtSoulContracts {
         this.coreContract = null;
         this.marketplaceContract = null; // Compatibility alias for active pages.
         this.currentNetwork = null;
+        this.ordinaryIssuer = null;
+    }
+
+    getConfiguredOrdinaryIssuer(networkKey = 'baseSepolia') {
+        const addresses = CONTRACTS[networkKey];
+        const coreMatches = addresses.core.toLowerCase() === ORDINARY_ISSUER.core_address;
+        const nftMatches = addresses.nft.toLowerCase() === ORDINARY_ISSUER.nft_address;
+        if (!coreMatches && !nftMatches) return null;
+        if (networkKey !== 'baseSepolia' || !coreMatches || !nftMatches || !this.isZeroAddress(addresses.projectNFT)) {
+            throw new Error('The configured artwork contracts do not match the verified testnet pair.');
+        }
+        return ORDINARY_ISSUER;
     }
 
     async init(provider, { passiveWallet } = {}) {
@@ -315,14 +357,25 @@ class ArtSoulContracts {
             }
 
             const addresses = CONTRACTS[this.currentNetwork];
-            this.validateConfiguredAddresses(addresses);
-            this.nftContract = new ethers.Contract(addresses.nft, NFT_ABI, this.signer);
-            this.coreContract = new ethers.Contract(addresses.core, CORE_ABI, this.signer);
+            const issuer = this.getConfiguredOrdinaryIssuer(networkKey);
+            this.validateConfiguredAddresses(addresses, issuer);
+            const nft = new ethers.Contract(addresses.nft, issuer ? [...NFT_ABI, 'function core() view returns (address)'] : NFT_ABI, this.signer);
+            const core = new ethers.Contract(addresses.core, issuer ? ORDINARY_CORE_ABI : CORE_ABI, this.signer);
+            if (issuer) {
+                const [pairedNft, pairedCore] = await Promise.all([core.nft(), nft.core()]);
+                if (pairedNft.toLowerCase() !== issuer.nft_address || pairedCore.toLowerCase() !== issuer.core_address) {
+                    throw new Error('The on-chain artwork contracts do not match the verified testnet pair.');
+                }
+            }
+            this.nftContract = nft;
+            this.coreContract = core;
+            this.ordinaryIssuer = issuer;
             this.marketplaceContract = this.coreContract;
 
             console.log('ArtSoul V4.1 contracts initialized on', this.currentNetwork);
             return true;
         } catch (error) {
+            this.ordinaryIssuer = this.nftContract = this.coreContract = this.marketplaceContract = null;
             console.error('Contract initialization failed:', error);
             throw error;
         }
@@ -369,13 +422,14 @@ class ArtSoulContracts {
         return !address || address.toLowerCase() === ZERO_ADDRESS;
     }
 
-    validateConfiguredAddresses(addresses) {
-        const missing = ['core', 'nft', 'projectNFT'].filter(key => this.isZeroAddress(addresses[key]));
+    validateConfiguredAddresses(addresses, issuer) {
+        const keys = issuer ? ['core', 'nft'] : ['core', 'nft', 'projectNFT'];
+        const missing = keys.filter(key => this.isZeroAddress(addresses[key]));
         if (missing.length) {
             throw new Error(`V4.1 contract addresses not configured: ${missing.join(', ')}`);
         }
 
-        const invalid = ['core', 'nft', 'projectNFT'].filter(key => !ethers.isAddress(addresses[key]));
+        const invalid = keys.filter(key => !ethers.isAddress(addresses[key]));
         if (invalid.length) {
             throw new Error(`Invalid V4.1 contract addresses: ${invalid.join(', ')}`);
         }
@@ -429,18 +483,55 @@ class ArtSoulContracts {
     }
 
     auctionStatusName(status) {
-        const names = ['none', 'active', 'settlement_pending', 'settled', 'defaulted'];
+        const names = this.ordinaryIssuer
+            ? ['none', 'active', 'settlement_pending', 'ended_no_bids', 'settled', 'defaulted', 'runner_up_offer']
+            : ['none', 'active', 'settlement_pending', 'settled', 'defaulted'];
         return names[Number(status)] || 'unknown';
     }
 
     async getArtworkStruct(artworkId) {
         this.ensureCore();
+        if (this.ordinaryIssuer) {
+            const [work, tokenId] = await Promise.all([
+                this.coreContract.works(artworkId), this.nftContract.artworkToToken(artworkId)
+            ]);
+            return {creator:work.creator, metadataURI:work.metadataURI, minted:tokenId !== 0n,
+                canonicalFloor:work.floor, tokenId, activeAuctionId:work.activeAuction};
+        }
         return await this.coreContract.artworks(artworkId);
     }
 
-    async getAuctionStruct(auctionId) {
+    async getAuctionStruct(auctionId, block = {}) {
         this.ensureCore();
-        return await this.coreContract.auctions(auctionId);
+        if (!this.ordinaryIssuer) return this.coreContract.auctions(auctionId);
+        const row = await this.coreContract.auctions(auctionId, block);
+        return { artworkId: row.artworkId, startPrice: row.startPrice, originalEndTime: row.originalEnd,
+            endTime: row.end, settlementDeadline: row.deadline, highestBidder: row.highestBidder,
+            highestBid: row.price, depositLocked: row.deposit, status: row.state,
+            totalExtension: row.end - row.originalEnd, duration: null };
+    }
+
+    checkWalletIssuer(options, core, write = false) {
+        if (core !== this.coreContract) throw new Error('The active contract changed. Review the action again.');
+        const address = value => typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value) ? value.toLowerCase() : null;
+        const scoped = this.ordinaryIssuer || options.expectedCoreAddress !== undefined || options.expectedNftAddress !== undefined;
+        if (scoped && (!address(options.expectedCoreAddress) || address(options.expectedCoreAddress) !== address(core.target) ||
+             !address(options.expectedNftAddress) || address(options.expectedNftAddress) !== address(this.nftContract?.target))) {
+            throw new Error('Review the artwork on its issuing contract pair.');
+        }
+        if (this.ordinaryIssuer && write && (!address(options.expectedWallet) || Number(options.expectedChainId) !== 84532)) {
+            throw new Error('Review the connected wallet and network before submitting.');
+        }
+    }
+
+    checkAuctionIssuer(options, auction, core, write = false) {
+        this.checkWalletIssuer(options, core, write);
+        if ((this.ordinaryIssuer && write || options.expectedArtworkId !== undefined) &&
+            String(options.expectedArtworkId) !== String(auction.artworkId)) throw new Error('Review the artwork for this auction.');
+    }
+
+    remainingAuctionPayment(auction) {
+        return auction.highestBid > auction.depositLocked ? auction.highestBid - auction.depositLocked : 0n;
     }
 
     async resolveAuctionId(id, options = {}) {
@@ -496,6 +587,8 @@ class ArtSoulContracts {
         this.ensureCore();
         await this.assertExpectedWallet(options);
         const core = this.coreContract;
+        const issuer = this.ordinaryIssuer;
+        if (issuer) this.assertOrdinaryPublicationScope(options);
         const assertCore = () => {
             if (this.coreContract !== core || (options.expectedCoreAddress &&
                 String(core.target || '').toLowerCase() !== options.expectedCoreAddress.toLowerCase())) {
@@ -518,6 +611,8 @@ class ArtSoulContracts {
         }
         const receipt = await tx.wait();
         const event = await this.waitForEvent(receipt, 'ArtworkRegistered', core);
+        if (issuer && (Number(receipt.status) !== 1 || event?.args?.creator?.toLowerCase() !== options.expectedWallet.toLowerCase() ||
+            event?.args?.metadataURI !== metadataURI)) throw new Error('The registration receipt did not confirm the requested artwork.');
         const artworkId = event?.args?.artworkId?.toString() || null;
         return { artworkId, txHash: tx.hash };
     }
@@ -534,7 +629,10 @@ class ArtSoulContracts {
         const startPrice = this.parseEth(startingPriceEth);
         const durationSeconds = this.normalizeDuration(duration);
         await this.assertExpectedWallet(options);
-        const tx = await this.coreContract.createAuction(artworkId, startPrice, durationSeconds);
+        const issuer = this.ordinaryIssuer;
+        if (issuer) this.assertOrdinaryPublicationScope(options);
+        const core = this.coreContract;
+        const tx = await core.createAuction(artworkId, startPrice, durationSeconds);
         console.log('Creating V4.1 auction...', tx.hash);
         try {
             await options.onSubmitted?.(tx.hash);
@@ -542,8 +640,23 @@ class ArtSoulContracts {
             console.warn('Auction submission persistence failed:', error);
         }
         const receipt = await this.waitForConfirmedTransaction(tx);
-        await this.publishAuctionReceipt(receipt, 'AuctionCreated', {artworkId});
+        if (issuer) {
+            const event = await this.waitForEvent(receipt, 'AuctionOpened', core);
+            if (event?.args?.artworkId !== BigInt(artworkId) || event.args.startPrice !== startPrice) {
+                throw new Error('The auction receipt did not confirm the requested artwork and price.');
+            }
+        } else {
+            await this.publishAuctionReceipt(receipt, 'AuctionCreated', {artworkId});
+        }
         return receipt?.hash || tx.hash;
+    }
+
+    assertOrdinaryPublicationScope(options) {
+        const issuer = this.ordinaryIssuer;
+        if (!ethers.isAddress(options.expectedWallet || '') || Number(options.expectedChainId) !== 84532 ||
+            options.expectedCoreAddress?.toLowerCase() !== issuer.core_address || options.expectedNftAddress?.toLowerCase() !== issuer.nft_address) {
+            throw new Error('Review the wallet, network and both artwork contracts before publishing.');
+        }
     }
 
     async waitForConfirmedTransaction(tx) {
@@ -591,6 +704,8 @@ class ArtSoulContracts {
 
     async publishAuctionReceipt(receipt, eventName, context = {}) {
         try {
+            // The browser's prototype receipt cache uses bare artwork and auction numbers.
+            if (this.ordinaryIssuer) return;
             if (!receipt || Number(receipt.status) !== 1) return;
             const event = await this.waitForEvent(receipt, eventName);
             if (!event) return;
@@ -615,11 +730,14 @@ class ArtSoulContracts {
     async placeBid(id, bidAmountEth, options = {}) {
         await this.ensureBaseSepoliaWrite();
         this.ensureCore();
+        const core = this.coreContract;
         const auctionId = await this.resolveAuctionId(id, options);
         const bidAmount = this.parseEth(bidAmountEth);
-        const deposit = await this.coreContract.requiredDepositForBid(bidAmount);
+        const deposit = await core.requiredDepositForBid(bidAmount);
+        const auction = this.ordinaryIssuer || options.expectedArtworkId !== undefined ? await this.getAuctionStruct(auctionId) : null;
         await this.assertExpectedWallet(options);
-        const tx = await this.coreContract.placeBid(auctionId, bidAmount, { value: deposit });
+        this.checkAuctionIssuer(options, auction, core, true);
+        const tx = await core.placeBid(auctionId, bidAmount, { value: deposit });
         console.log('Placing V4.1 deposit bid...', tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
         if (options.onExtension) {
@@ -627,9 +745,9 @@ class ArtSoulContracts {
             for (const log of receipt?.logs || []) {
                 if (!log.address || log.address.toLowerCase() !== tx.to?.toLowerCase()) continue;
                 try {
-                    const event = this.coreContract.interface.parseLog(log);
+                    const event = core.interface.parseLog(log);
                     if (event?.name === 'AuctionExtended' && event.args.auctionId === auctionId) {
-                        options.onExtension(Number(event.args.oldEndTime), Number(event.args.newEndTime), Number(receipt.blockNumber));
+                        options.onExtension(Number(event.args.oldEndTime ?? event.args.oldEnd), Number(event.args.newEndTime ?? event.args.newEnd), Number(receipt.blockNumber));
                         break;
                     }
                 } catch { /* Indexer refresh remains available for unrecognized receipts. */ }
@@ -641,9 +759,13 @@ class ArtSoulContracts {
     async endAuction(id, options = {}) {
         await this.ensureBaseSepoliaWrite();
         this.ensureCore();
+        const core = this.coreContract;
         const auctionId = await this.resolveAuctionId(id, options);
         const auction = await this.getAuctionStruct(auctionId);
-        const tx = await this.coreContract.endAuction(auctionId);
+        if (this.ordinaryIssuer && Number(await core.dueAuctionAction(auctionId)) !== 1) throw new Error('This auction is not ready to close.');
+        await this.assertExpectedWallet(options);
+        this.checkAuctionIssuer(options, auction, core, true);
+        const tx = this.ordinaryIssuer ? await core.closeAuction(auctionId) : await core.endAuction(auctionId);
         console.log('Ending V4.1 auction...', tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
         await this.publishAuctionReceipt(receipt, 'AuctionEnded', {artworkId: auction.artworkId});
@@ -653,13 +775,19 @@ class ArtSoulContracts {
     async completeSettlement(id, options = {}) {
         await this.ensureBaseSepoliaWrite();
         this.ensureCore();
+        const core = this.coreContract;
         const auctionId = await this.resolveAuctionId(id, options);
         const auction = await this.getAuctionStruct(auctionId);
         if (Number(auction.status) !== 2) throw new Error('This auction is not awaiting payment. Refresh the artwork to see its current state.');
-        const remainingPayment = auction.highestBid > auction.depositLocked
-            ? auction.highestBid - auction.depositLocked
-            : 0n;
-        const tx = await this.coreContract.settleAuction(auctionId, { value: remainingPayment });
+        const remainingPayment = this.remainingAuctionPayment(auction);
+        if ((this.ordinaryIssuer || options.expectedWallet !== undefined) &&
+            String(auction.highestBidder).toLowerCase() !== String(options.expectedWallet).toLowerCase()) throw new Error('Review the winner and remaining settlement payment.');
+        if ((this.ordinaryIssuer || options.expectedPaymentWei !== undefined) &&
+            String(options.expectedPaymentWei) !== remainingPayment.toString()) throw new Error('Review the winner and remaining settlement payment.');
+        if (this.ordinaryIssuer && Number(await core.dueAuctionAction(auctionId)) !== 0) throw new Error('This auction payment window has ended.');
+        await this.assertExpectedWallet(options);
+        this.checkAuctionIssuer(options, auction, core, true);
+        const tx = await core.settleAuction(auctionId, { value: remainingPayment });
         console.log('Completing V4.1 settlement...', tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
         await this.publishAuctionReceipt(receipt, 'SettlementCompleted', {artworkId: auction.artworkId});
@@ -669,27 +797,44 @@ class ArtSoulContracts {
     async claimSettlementDefault(id, options = {}) {
         await this.ensureBaseSepoliaWrite();
         this.ensureCore();
+        const core = this.coreContract;
         const auctionId = await this.resolveAuctionId(id, options);
         const auction = await this.getAuctionStruct(auctionId);
-        const tx = await this.coreContract.claimSettlementDefault(auctionId);
+        if (this.ordinaryIssuer && Number(await core.dueAuctionAction(auctionId)) !== 2) throw new Error('The settlement period has not expired.');
+        await this.assertExpectedWallet(options);
+        this.checkAuctionIssuer(options, auction, core, true);
+        const tx = this.ordinaryIssuer ? await core.finalizeDefault(auctionId) : await core.claimSettlementDefault(auctionId);
         console.log('Claiming settlement default...', tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
         await this.publishAuctionReceipt(receipt, 'SettlementDefaulted', {artworkId: auction.artworkId});
         return receipt?.hash || tx.hash;
     }
 
-    async withdraw() {
+    async withdraw(options = {}) {
         await this.ensureBaseSepoliaWrite();
         this.ensureCore();
-        const tx = await this.coreContract.withdraw();
+        const core = this.coreContract;
+        this.checkWalletIssuer(options, core, true);
+        if (this.ordinaryIssuer || options.expectedCreditWei !== undefined) {
+            if (!ethers.isAddress(options.expectedWallet)) throw new Error('Review the wallet receiving the credit.');
+            const credit = this.ordinaryIssuer ? await core.credits(options.expectedWallet) : await core.pendingWithdrawals(options.expectedWallet);
+            if (credit === 0n || String(options.expectedCreditWei) !== credit.toString()) throw new Error('Review the current withdrawable credit.');
+        }
+        await this.assertExpectedWallet(options);
+        this.checkWalletIssuer(options, core, true);
+        const tx = await core.withdraw();
         console.log('Withdrawing pending funds...', tx.hash);
-        await tx.wait();
-        return tx.hash;
+        const receipt = await this.waitForConfirmedTransaction(tx);
+        return receipt.hash || tx.hash;
     }
 
-    async getPendingWithdrawal(address) {
+    async getPendingWithdrawal(address, options = {}) {
         this.ensureCore();
-        return this.formatEth(await this.coreContract.pendingWithdrawals(address));
+        const core = this.coreContract;
+        this.checkWalletIssuer(options, core);
+        const credit = this.ordinaryIssuer ? await core.credits(address) : await core.pendingWithdrawals(address);
+        this.checkWalletIssuer(options, core);
+        return this.formatEth(credit);
     }
 
     async donateToArtist(deployment, artworkId, creator, amountEth, message, anonymous, options = {}) {
@@ -826,25 +971,32 @@ class ArtSoulContracts {
 
     async getAuction(id, options = {}) {
         this.ensureCore();
+        const core = this.coreContract;
         const auctionId = await this.resolveAuctionId(id, options);
-        const auction = await this.getAuctionStruct(auctionId);
+        const latest = this.ordinaryIssuer ? await this.provider.getBlock('latest') : null;
+        const block = latest ? { blockTag: latest.number } : {};
+        const auction = await this.getAuctionStruct(auctionId, block);
         const statusName = this.auctionStatusName(auction.status);
         const uiState = {
             active: 'PRIMARY_ACTIVE',
             settlement_pending: 'WAITING_PAYMENT',
             settled: 'SOLD',
-            defaulted: 'DEFAULTED'
+            defaulted: 'DEFAULTED',
+            ended_no_bids: 'ENDED_NO_BIDS',
+            runner_up_offer: 'RUNNER_UP_OFFER'
         }[statusName] || 'UNKNOWN';
-        const minimumBid = Number(auction.status) === 1
-            ? await this.coreContract.minimumBid(auctionId)
+        const minimumBid = Number(auction.status) === 1 && (!latest || BigInt(latest.timestamp) < auction.endTime)
+            ? this.ordinaryIssuer ? await core.minimumBid(auctionId, block) : await core.minimumBid(auctionId)
             : 0n;
+        const creator = this.ordinaryIssuer ? (await core.works(auction.artworkId, block)).creator : auction.creator;
+        this.checkAuctionIssuer(options, auction, core);
 
         return {
             auctionId: auctionId.toString(),
             artworkId: auction.artworkId.toString(),
-            creator: auction.creator,
-            seller: auction.creator,
-            startTime: Number(auction.originalEndTime - auction.duration),
+            creator,
+            seller: creator,
+            startTime: auction.duration == null ? null : Number(auction.originalEndTime - auction.duration),
             originalEndTime: Number(auction.originalEndTime),
             endTime: Number(auction.endTime),
             startingPrice: this.formatEth(auction.startPrice),
@@ -859,14 +1011,16 @@ class ArtSoulContracts {
             requiredNextBid: this.formatEth(minimumBid),
             settlementDeadline: Number(auction.settlementDeadline),
             winnerDeadline: Number(auction.settlementDeadline),
-            duration: Number(auction.duration),
+            duration: auction.duration == null ? null : Number(auction.duration),
             totalExtension: Number(auction.totalExtension),
             status: statusName,
             state: uiState,
             ended: Number(auction.status) !== 1,
             settlementPending: Number(auction.status) === 2,
-            settled: Number(auction.status) === 3,
-            defaulted: Number(auction.status) === 4,
+            settled: statusName === 'settled',
+            defaulted: statusName === 'defaulted',
+            ...(this.ordinaryIssuer && { remainingPaymentWei: statusName === 'settlement_pending' &&
+                BigInt(latest.timestamp) <= auction.settlementDeadline ? this.remainingAuctionPayment(auction).toString() : null }),
             depositAmount: this.formatEth(auction.depositLocked)
         };
     }

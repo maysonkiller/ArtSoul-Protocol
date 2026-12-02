@@ -19,8 +19,8 @@ const fs = require('node:fs');
  */
 const RUNTIME = {
   'src/features/discovery/discovery-service.js': { version: 3, sha256: 'd210af43c20e4f65' },
-  'src/features/discovery/gallery-contract-runtime.js': { version: 4, sha256: '7ba09152645b77b3' },
-  'src/features/discovery/public-contract-runtime.js': { version: 2, sha256: '2cfc18fb4d60b71c' },
+  'src/features/discovery/gallery-contract-runtime.js': { version: 5, sha256: '51d322d404d31456' },
+  'src/features/discovery/public-contract-runtime.js': { version: 3, sha256: '108231c7902fbbc5' },
   'unified-styles.css': { version: 110, sha256: '89917952e594f31c' },
   'mobile-no-motion.css': { version: 8, sha256: 'a537e6e853a4ab94' },
   'src/ui/themed-selects.js': { version: 3, sha256: '4bd40279cb547f54' },
@@ -28,7 +28,7 @@ const RUNTIME = {
   'src/ui/navigation-manager.js': { version: 8, sha256: '618e006edefcf241' },
   'src/ui/artwork-url.js': { version: 4, sha256: '48e73eece04d475c' },
   'src/ui/components/artwork-card.js': { version: 55, sha256: 'b0f3006b1e47cfd3' },
-  'contracts-integration.js': { version: 23, sha256: '658ddcd64f91e3fa' },
+  'contracts-integration.js': { version: 24, sha256: '6652b488314612ee' },
   'modal-system.js': { version: 2, sha256: 'dc931033974954d0' },
   'webmcp-tools.js': { version: 50, sha256: '0da68dff18555d52' },
   'voice-phrase-bank.js': { version: 3, sha256: 'b0d57226d19bbb01' },

@@ -349,3 +349,104 @@ describe('Native primary auctions in an immutable ordinary artwork pair', functi
         assert.equal(await nft.tokenURI(1), uri);
     });
 });
+
+describe('Browser wallet actions on the selected ordinary issuer', function () {
+    this.timeout(90000);
+    it('binds bids, close and exact winner payment to the reviewed artwork and contracts', async function () {
+        const { createOrdinaryBrowser } = require('./helpers/ordinary-browser.cjs');
+        const f = await createOrdinaryBrowser();
+        const [artist, buyer, observer] = f.accounts;
+        const scope = (signer, artworkId) => ({ expectedCoreAddress: f.core.target, expectedNftAddress: f.nft.target,
+            expectedWallet: signer.address, expectedChainId: 84532, expectedArtworkId: String(artworkId) });
+        const advance = async id => {
+            const auction = await f.core.auctions(id);
+            await f.evm.request({ method: 'evm_setNextBlockTimestamp', params: [Number(auction.end) + 1] });
+            await f.evm.request({ method: 'evm_mine', params: [] });
+        };
+        try {
+            const amount = ethers.parseEther('0.12') + 1n;
+            const price = ethers.formatEther(amount);
+            await mine(f.core.connect(artist).registerArtwork('ipfs://wei-rounding'));
+            await mine(f.core.connect(artist).createAuction(1, amount, DAY));
+            await f.selectWallet(buyer.address);
+            const reviewed = scope(buyer, 1);
+            const before = await f.adapter.getAuction('1', reviewed);
+            await assert.rejects(f.adapter.getAuction('1'), /issuing contract pair/);
+            assert.equal(before.creator, artist.address);
+            assert.equal(before.minimumBid, price);
+            assert.equal(before.remainingPaymentWei, null);
+            const deposit = await f.adapter.getRequiredBidDeposit(price);
+            assert.equal(deposit, ethers.parseEther('0.012') + 1n);
+            await assert.rejects(f.adapter.placeBid('1', price), /issuing contract pair/);
+            await assert.rejects(f.adapter.placeBid('1', price, { ...reviewed, expectedNftAddress: artist.address }), /issuing contract pair/);
+            await assert.rejects(f.adapter.placeBid('1', price, { ...reviewed, expectedArtworkId: '2' }), /artwork for this auction/);
+            const bid = await f.adapter.placeBid('1', price, reviewed);
+            assert.equal((await f.provider.getTransaction(bid)).value, deposit);
+            assert.equal((await f.core.auctions(1)).highestBidder, buyer.address);
+            await advance(1);
+            await f.selectWallet(observer.address);
+            const closing = scope(observer, 1);
+            assert.equal((await f.adapter.getAuction('1', closing)).requiredNextBid, '0.0');
+            await assert.rejects(f.adapter.endAuction('1', { ...closing, expectedCoreAddress: artist.address }), /issuing contract pair/);
+            const close = await f.provider.getTransaction(await f.adapter.endAuction('1', closing));
+            assert.equal(f.core.interface.parseTransaction(close).name, 'closeAuction');
+            await f.selectWallet(buyer.address);
+            const payment = await f.adapter.getAuction('1', reviewed);
+            const remainder = amount - deposit;
+            assert.equal(payment.status, 'settlement_pending');
+            assert.equal(payment.remainingPaymentWei, remainder.toString());
+            assert.equal(payment.winnerDeadline, Number((await f.core.auctions(1)).deadline));
+            await assert.rejects(f.adapter.completeSettlement('1', { ...reviewed, expectedPaymentWei: '0' }), /remaining settlement payment/);
+            const paid = await f.adapter.completeSettlement('1', { ...reviewed, expectedPaymentWei: payment.remainingPaymentWei });
+            assert.equal((await f.provider.getTransaction(paid)).value, remainder);
+            assert.equal(await f.nft.ownerOf(1), buyer.address);
+            assert.equal((await f.adapter.getAuction('1', reviewed)).settled, true);
+
+            await mine(f.core.connect(artist).registerArtwork('ipfs://deposit-above-price'));
+            await mine(f.core.connect(artist).createAuction(2, 1n, DAY));
+            const cheap = scope(buyer, 2);
+            await f.adapter.placeBid('2', ethers.formatEther(1n), cheap);
+            await advance(2);
+            await f.adapter.endAuction('2', cheap);
+            const zeroQuote = await f.adapter.getAuction('2', cheap);
+            assert.equal(zeroQuote.remainingPaymentWei, '0');
+            const paidZero = await f.adapter.completeSettlement('2', { ...cheap, expectedPaymentWei: '0' });
+            assert.equal((await f.provider.getTransaction(paidZero)).value, 0n);
+            assert.equal(await f.nft.ownerOf(2), buyer.address);
+            const expectedCredit = ethers.parseEther('0.01') - 1n;
+            const creditScope = { expectedCoreAddress: f.core.target, expectedNftAddress: f.nft.target,
+                expectedWallet: buyer.address, expectedChainId: 84532, expectedCreditWei: expectedCredit.toString() };
+            const otherIssuer = { ...creditScope, expectedCoreAddress: artist.address };
+            assert.equal(await f.adapter.getPendingWithdrawal(buyer.address, creditScope), ethers.formatEther(expectedCredit));
+            await assert.rejects(f.adapter.getPendingWithdrawal(buyer.address), /issuing contract pair/);
+            await assert.rejects(f.adapter.getPendingWithdrawal(buyer.address, otherIssuer), /issuing contract pair/);
+            await assert.rejects(f.adapter.withdraw(otherIssuer), /issuing contract pair/);
+            await assert.rejects(f.adapter.withdraw({ ...creditScope, expectedCreditWei: '1' }), /withdrawable credit/);
+            const withdrawal = await f.provider.getTransaction(await f.adapter.withdraw(creditScope));
+            assert.equal(withdrawal.from, buyer.address);
+            assert.equal(withdrawal.to, f.core.target);
+            assert.equal(f.core.interface.parseTransaction(withdrawal).name, 'withdraw');
+            assert.equal(await f.core.credits(buyer.address), 0n);
+            await assert.rejects(f.adapter.withdraw(creditScope), /withdrawable credit/);
+
+            await mine(f.core.connect(artist).registerArtwork('ipfs://settlement-deadline'));
+            await mine(f.core.connect(artist).createAuction(3, amount, DAY));
+            const expiring = scope(buyer, 3);
+            await f.adapter.placeBid('3', price, expiring);
+            await assert.rejects(f.adapter.endAuction('3', expiring), /not ready to close/);
+            await advance(3);
+            await f.adapter.endAuction('3', expiring);
+            await assert.rejects(f.adapter.claimSettlementDefault('3', expiring), /not expired/);
+            const deadline = (await f.core.auctions(3)).deadline;
+            await f.evm.request({ method: 'evm_setNextBlockTimestamp', params: [Number(deadline) + 1] });
+            await f.evm.request({ method: 'evm_mine', params: [] });
+            assert.equal((await f.adapter.getAuction('3', expiring)).remainingPaymentWei, null);
+            await assert.rejects(f.adapter.completeSettlement('3', { ...expiring, expectedPaymentWei: remainder.toString() }), /window has ended/);
+            await f.selectWallet(observer.address);
+            const observerScope = scope(observer, 3);
+            const expired = await f.provider.getTransaction(await f.adapter.claimSettlementDefault('3', observerScope));
+            assert.equal(f.core.interface.parseTransaction(expired).name, 'finalizeDefault');
+            assert.equal((await f.adapter.getAuction('3', observerScope)).defaulted, true);
+        } finally { f.close(); }
+    });
+});

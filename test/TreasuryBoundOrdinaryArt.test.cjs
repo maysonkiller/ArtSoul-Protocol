@@ -5,6 +5,45 @@ const { ethers } = require('ethers');
 const mine = async tx => (await tx).wait();
 const day = 86400n;
 
+describe('Browser publication against the receipt-verified ordinary pair', function () {
+    this.timeout(90000);
+
+    it('registers once, opens the selected auction, and never overlays a prototype with the same number', async () => {
+        const {createOrdinaryBrowser} = require('./helpers/ordinary-browser.cjs');
+        const f = await createOrdinaryBrowser();
+        try {
+            const artist = f.accounts[1].address;
+            await f.selectWallet(artist);
+            const metadata = 'ipfs://ordinary-publication-fixture';
+            const options = {expectedWallet:artist, expectedChainId:84532, expectedCoreAddress:f.core.target, expectedNftAddress:f.nft.target};
+            const submitted = [], cacheWrites = [];
+            f.window.ArtSoulDB = {recordConfirmedAuction: value => cacheWrites.push(value)};
+            await assert.rejects(f.adapter.uploadArtwork('',metadata,'','',{...options,expectedNftAddress:f.core.target}), /both artwork contracts/);
+            assert.equal(await f.core.workCount(),0n);
+            const registered = await f.adapter.uploadArtwork('',metadata,'','', {...options,onSubmitted: hash => submitted.push(hash)});
+            assert.equal(registered.artworkId,'1');
+            assert.deepEqual(submitted,[registered.txHash]);
+            const work = await f.adapter.getArtworkStruct(1);
+            assert.equal(work.creator,artist);
+            assert.equal(work.metadataURI,metadata);
+            assert.equal(work.minted,false);
+            assert.equal(work.activeAuctionId,0n);
+            await assert.rejects(f.adapter.createAuction(1,'0.001',24,{...options,expectedCoreAddress:f.nft.target}), /both artwork contracts/);
+            assert.equal(await f.core.auctionCount(),0n);
+            const opened = await f.adapter.createAuction(1,'0.001',24,{...options,onSubmitted:hash=>submitted.push(hash)});
+            assert.equal(submitted[1], opened);
+            assert.equal((await f.adapter.getArtworkStruct(1)).activeAuctionId,1n);
+            const auction = await f.core.auctions(1);
+            assert.equal(auction.artworkId,1n);
+            assert.equal(auction.startPrice,ethers.parseEther('0.001'));
+            const receipt = await f.provider.getTransactionReceipt(opened);
+            assert.equal(auction.end - BigInt((await f.provider.getBlock(receipt.blockNumber)).timestamp),day);
+            assert.deepEqual(cacheWrites,[]);
+            assert.equal(await f.nft.totalSupply(),0n);
+        } finally { f.close(); }
+    });
+});
+
 const candidates = [
     ['OrdinaryMarket', require('../docs/architecture/C1_ORDINARY_PAIR_STORAGE_2026-11-20.json'), 2n],
     ['OrdinaryPayoutMarket', require('../docs/architecture/C1_ORDINARY_PAYOUT_STORAGE.json'), 8n]

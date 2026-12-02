@@ -122,6 +122,7 @@ let selectedFile = null;
             chainId,
             artworkId,
             txHash,
+            receiptOnly = false,
             timeoutMs = AUCTION_CONFIRMATION_TIMEOUT_MS,
             pollIntervalMs = AUCTION_CONFIRMATION_POLL_MS,
             readProjection = async () => window.ArtSoulDB?.getPublicProjectionArtwork?.(
@@ -141,9 +142,10 @@ let selectedFile = null;
                 if (transactionOutcome?.ok) {
                     return transactionOutcome.hash || txHash;
                 }
+                if (receiptOnly && transactionOutcome) break;
 
                 try {
-                    const projection = await readProjection();
+                    const projection = receiptOnly ? null : await readProjection();
                     if (isProjectedAuctionReady(projection, artworkId)) {
                         return txHash;
                     }
@@ -184,7 +186,8 @@ let selectedFile = null;
 
         function openRegisteredArtwork(artworkId) {
             // Registration and recovery both verify this deployment before returning an ID.
-            navigateAfterPublish(window.ArtSoulArtworkUrl.artworkPath(`v41:${BASE_SEPOLIA_CHAIN_ID}:${artworkId}`));
+            const issuer = window.ArtSoulContracts?.getConfiguredOrdinaryIssuer?.();
+            navigateAfterPublish(window.ArtSoulArtworkUrl.artworkPath(`v41:${BASE_SEPOLIA_CHAIN_ID}:${artworkId}`, issuer));
         }
 
         function validateArtworkFile(file) {
@@ -416,6 +419,8 @@ let selectedFile = null;
         }
 
         function savePendingArtwork(record) {
+            // The profile pending-card cache predates issuer-qualified artwork IDs.
+            if (window.ArtSoulContracts?.getConfiguredOrdinaryIssuer?.()) return record;
             if (!record?.temp_id) return record;
             const now = new Date().toISOString();
             const nextRecord = {
@@ -1272,6 +1277,7 @@ let selectedFile = null;
             };
 
             try {
+                const issuer = window.ArtSoulContracts?.getConfiguredOrdinaryIssuer?.();
                 // Authorization and AI guidance are completed before Publish is enabled.
                 const isAuth = await (
                     window.SupabaseAuth?.isAuthenticatedForWallet?.(walletAddress) ||
@@ -1304,7 +1310,7 @@ let selectedFile = null;
                     setTransactionButtonProcessing(uploadBtn, 'Registering artwork...');
                     return window.ArtSoulContracts.uploadArtwork(fileUpload.ipfsHash, metadataUri, fileHash, price, {
                         expectedWallet: walletAddress, expectedChainId: BASE_SEPOLIA_CHAIN_ID,
-                        expectedCoreAddress: coreAddress, beforeSubmit, assertCurrent,
+                        expectedCoreAddress: coreAddress, expectedNftAddress: issuer?.nft_address, beforeSubmit, assertCurrent,
                         onSubmitted: async registerTxHash => {
                             submittedRegisterTxHash = registerTxHash || '';
                             try {
@@ -1351,6 +1357,7 @@ let selectedFile = null;
                     result = preparation.registration;
                 } else {
 
+                if (issuer) throw createUploadError('MEDIA_PREPARATION_UNAVAILABLE', 'Publication for these testnet contracts is not ready yet.');
                 // Step 2: Prepare media storage
                 currentPublishStage = 'media_upload';
                 setTransactionButtonProcessing(uploadBtn, 'Preparing media...');
@@ -1440,6 +1447,8 @@ let selectedFile = null;
                         {
                             expectedWallet: walletAddress,
                             expectedChainId: BASE_SEPOLIA_CHAIN_ID,
+                            expectedCoreAddress: issuer?.core_address,
+                            expectedNftAddress: issuer?.nft_address,
                             onSubmitted: (submittedAuctionTxHash) => {
                                 resolveAuctionSubmission(submittedAuctionTxHash || '');
                                 pendingArtwork = savePublishProgress({
@@ -1469,7 +1478,8 @@ let selectedFile = null;
                             transactionPromise: auctionConfirmation,
                             chainId: BASE_SEPOLIA_CHAIN_ID,
                             artworkId: result.artworkId,
-                            txHash: firstAuctionOutcome.hash
+                            txHash: firstAuctionOutcome.hash,
+                            receiptOnly: Boolean(issuer)
                         });
                     }
                     auctionCreated = true;
@@ -1498,6 +1508,11 @@ let selectedFile = null;
                             auction_error_code: '',
                             auction_error_message: ''
                         });
+                        if (issuer) {
+                            await alert(`The auction was submitted. Check the receipt in your wallet before retrying.\n\nTransaction: ${pendingArtwork.auction_tx_hash}`);
+                            openRegisteredArtwork(result.artworkId);
+                            return;
+                        }
                         await alert(`${mappedAuctionError.message}\n\nYou will now return to your profile. Do not submit the auction again while it is finalizing.`);
                         navigateAfterPublish('/profile');
                         return;
@@ -1517,6 +1532,11 @@ let selectedFile = null;
                         navigateAfterPublish('/profile');
                         return;
                     } else if (!auctionCreated) {
+                        if (issuer) {
+                            await alert('Artwork registration is confirmed. The auction could not be confirmed. Check your wallet activity for its status.');
+                            openRegisteredArtwork(result.artworkId);
+                            return;
+                        }
                         // Blockchain creation failed - artwork stays as draft
                         await alert(`Artwork registered - auction failed.\n\n${mappedAuctionError.message}\n\nYou can retry auction from your profile.`);
                         navigateAfterPublish('/profile');
