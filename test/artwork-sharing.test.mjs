@@ -89,6 +89,10 @@ test('preview always reads a guest projection without caller cookies or extra qu
 });
 
 test('preview refuses missing, hidden, mismatched, malformed and failed lookups', async () => {
+    const qualified = response();
+    await createArtworkPreviewHandler(() => assert.fail('Scoped links cannot use the legacy preview'))(
+        {method:'GET', query:{id:'34',core_address:'0x'+'ab'.repeat(20)}}, qualified);
+    assert.equal(qualified.code,404);
     for(const data of [[],[{...artwork,moderation_hidden:true}],[{...artwork,id:'v41:84532:35'}]]) {
         const res=response();
         await createArtworkPreviewHandler(async(req,res)=>res.status(200).json({success:true,data}))({method:'GET',query:{id:'34'}},res);
@@ -108,6 +112,74 @@ test('HEAD resolves the same public identity and sends no HTML body', async () =
     const res=response();
     await createArtworkPreviewHandler(async(req,res)=>res.status(200).json({success:true,data:[artwork]}))({method:'HEAD',query:{id:'34'}},res);
     assert.equal(res.code,200);assert.equal(res.body,'');
+});
+
+const issuer = {core_address:'0x'+'ab'.repeat(20), nft_address:'0x'+'cd'.repeat(20)};
+const registered = {...artwork, ...issuer, chain_id:84532, artwork_id:'34', moderation_hidden:false,
+    transaction_hash:'0x'+'ab'.repeat(32), block_number:71, registration_log_index:0,
+    title:'Pilot edition', image:artwork.image.replace('image.png','pilot.png')};
+
+test('links and guest crawler metadata preserve the issuing pair for two works numbered 34', async () => {
+    const calls = [];
+    const handler = createArtworkPreviewHandler(async(req,res) => {
+        calls.push(req);
+        const row = req.query.core_address === issuer.core_address ? registered : artwork;
+        res.status(200).json({success:true,data:[row],suppressed_artwork_ids:[]});
+    });
+    const bare = response(), qualified = response();
+    await handler({method:'GET',query:{id:'34'}},bare);
+    await handler({method:'GET',query:{id:'34', ...issuer, core_address:'0x'+'AB'.repeat(20), action:'edit'},headers:{cookie:'staff'}},qualified);
+    assert.deepEqual(calls, [
+        {method:'GET',query:{id:'34'},headers:{}},
+        {method:'GET',query:{chain_id:'84532',artwork_id:'34',...issuer},headers:{}}
+    ]);
+    assert.equal(bare.code,200);
+    assert.match(bare.body,/A quiet sea/);
+    assert.doesNotMatch(bare.body,/Pilot edition|core_address/);
+    assert.equal(qualified.code,200);
+    assert.match(qualified.body,/Pilot edition/);
+    assert.doesNotMatch(qualified.body,/A quiet sea|Live art auction|0\.001 test ETH/);
+    assert.ok(qualified.body.includes(`name="twitter:image" content="${registered.image}"`));
+    const url = `https://artsoulprotocol.com/artwork/34?${new URLSearchParams(issuer)}`;
+    const escaped = url.replace('&','&amp;');
+    assert.ok(qualified.body.includes(`rel="canonical" href="${escaped}"`));
+    assert.ok(qualified.body.includes(`property="og:url" content="${escaped}"`));
+    assert.ok(qualified.body.includes('name="robots" content="noindex,follow"'));
+    assert.equal(new URL(artworkShareIntent(registered)).searchParams.get('url'), url);
+});
+
+test('qualified previews fail closed on conflicting identity, receipt, scope or guest visibility', async () => {
+    for (const change of [{core_address:issuer.nft_address}, {nft_address:undefined}, {artwork_id:'35'}, {chain_id:'84532'},
+        {transaction_hash:'invalid'}, {block_number:0}, {registration_log_index:-1},
+        {moderation_hidden:true}, {moderation_hidden:undefined}]) {
+        const row = {...registered,...change};
+        const res = response();
+        await createArtworkPreviewHandler(async(req,res) => res.status(200).json({success:true,data:[row],suppressed_artwork_ids:[]}))
+            ({method:'GET',query:{id:'34',...issuer}},res);
+        assert.equal(res.code,404);
+        assert.equal(res.body,'');
+        assert.equal(artworkShareIntent(row),'');
+    }
+    for (const [status, data, suppressed, expected] of [[200,[artwork],[],404],
+        [200,[registered], [registered.id],404], [200,[registered],undefined,404], [200,[registered,artwork],[],404],
+        [200,[{...registered,nft_address:'0x'+'23'.repeat(20)}],[],404], [404,[],[],404], [503,[],[],503]]) {
+        let calls = 0;
+        const res = response();
+        await createArtworkPreviewHandler(async(req,res) => {
+            calls++;
+            res.status(status).json({success:status === 200,data,suppressed_artwork_ids:suppressed});
+        })({method:'HEAD',query:{id:'34',...issuer}},res);
+        assert.equal(res.code,expected);
+        assert.equal(res.body,'');
+        assert.equal(calls,1);
+    }
+    for (const override of [{id:'v41:11155111:34'}, {nft_address:issuer.core_address}, {core_address:['duplicate']},
+        {chain_id:'8453'}, {artwork_id:'35'}, {id:String(2n ** 256n)}, {core_address:'0x'+'0'.repeat(40)}]) {
+        const res = response();
+        await createArtworkPreviewHandler(() => assert.fail('Invalid scope must not issue a lookup'))
+            ({method:'GET',query:{id:'34',...issuer,...override}},res);
+        assert.equal(res.code,404);
+    }
 });
 
 test('crawler routing precedes normal artwork routing without changing human entry points', () => {

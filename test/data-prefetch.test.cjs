@@ -135,6 +135,12 @@ test('a clean artwork route starts the exact projection request from the head', 
   ]);
 });
 
+test('issuer-qualified artwork URLs never prefetch a prototype artwork by the same number', () => {
+  for (const search of ['?core_address=0x1', '?nft_address=0x2', '?core_address=0x1&nft_address=0x2']) {
+    assert.deepEqual(run('/artwork/7', search).calls.map(call => call.url), ['/api/public/config']);
+  }
+});
+
 test('a short artwork URL hands its response to the composite-id consumer', () => {
   for (const [path, query] of [['/artwork/7', ''], ['/artwork.html', '?id=7']]) {
     const { calls, api } = run(path, query);
@@ -240,7 +246,7 @@ test('every shared-header page loads it, and the build ships it', () => {
     // this is not a first-paint concern. It still executes within a few hundred
     // milliseconds, long before the modules that would otherwise issue this
     // request at 3.3 seconds.
-    assert.match(html, /<script src="\/data-prefetch\.js\?v=7" async><\/script>/, `${page} must load the prefetch asynchronously`);
+    assert.match(html, /<script src="\/data-prefetch\.js\?v=\d+" async><\/script>/, `${page} must load the prefetch asynchronously`);
     const prefetch = html.indexOf('data-prefetch.js');
     if (page === 'index.html' || page === 'gallery.html' || page === 'artwork.html') {
       assert.equal(html.lastIndexOf('data-prefetch.js'), prefetch, `${page}: one projection handoff`);

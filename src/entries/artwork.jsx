@@ -3153,6 +3153,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 </section>
             );
 
+            const shareIntent = artworkShareIntent({ ...artwork, creator_name: creatorName });
             const communityPanel = (
                 <section key="community" className="artwork-page-panel artwork-page-trust artwork-mobile-trust" aria-label="Community signals">
                         <div data-visit-slot="community" hidden />
@@ -3201,8 +3202,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         )}
                         <button
                             onClick={() => {
-                                const intent = artworkShareIntent({ ...artwork, creator_name: creatorName });
-                                if (intent) window.open(intent, '_blank', 'noopener,noreferrer,width=550,height=420');
+                                if (shareIntent) window.open(shareIntent, '_blank', 'noopener,noreferrer,width=550,height=420');
                             }}
                             className="btn-secondary artwork-page-compact-action artwork-page-share"
                             title="Share on X"
@@ -4215,7 +4215,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                             </div>
                             <aside className="artwork-page-right">
                                 {twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
-                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a></p>}
+                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareIntent && <> · <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
                                 {guidancePanel}
                                 {detailsPanel}
                                 {!issuerView && legacyPanel}

@@ -149,6 +149,17 @@ test('a first visit from an invitation or the home page offers the guide once wi
     assert.equal(docs.nextPage(), '/gallery#all');
 });
 
+test('opening a qualified gallery selection preserves its Core and NFT through guide navigation', () => {
+    const v = visitor();
+    const gallery = v.start('Browse artworks', ['.gallery-search-input']);
+    gallery.press('Next');
+    const href = '/artwork/24?core_address=0x' + 'ab'.repeat(20) + '&nft_address=0x' + 'cd'.repeat(20);
+    gallery.add(cardLink, href + '&unrelated=true');
+    gallery.refresh();
+    gallery.press('Open artwork');
+    assert.equal(gallery.nextPage(), href);
+});
+
 test('a real gallery link continues on the chosen artwork and back returns to the gallery', () => {
     const v = visitor();
     const gallery = v.start('Browse artworks', ['.gallery-search-input']);

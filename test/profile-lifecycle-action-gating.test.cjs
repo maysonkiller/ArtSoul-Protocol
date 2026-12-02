@@ -188,6 +188,7 @@ function loadArtworkChainPredicate(artwork, v41CompositeId = null) {
 }
 
 test('artwork page write predicate: ONLY exact Base Sepolia 84532 qualifies', () => {
+  assert.equal(loadArtworkChainPredicate({ chain_id: 84532, core_address: CREATOR })(), false);
   assert.equal(loadArtworkChainPredicate({ chain_id: 84532 })(), true);
   assert.equal(loadArtworkChainPredicate({ network: 'baseSepolia' })(), true);
   // Legacy testnet, both mainnets, arbitrary and missing chains fail closed.
