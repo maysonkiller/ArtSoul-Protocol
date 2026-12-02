@@ -79,9 +79,36 @@ test('anyone can close the expired settlement, as the contract allows', () => {
 
   assert.match(page, /\{artworkWriteEnabled && settlementExpired && \(/);
   assert.match(page, /'Close Expired Settlement'/);
-  assert.match(page, /window\.ArtSoulContracts\.claimSettlementDefault\(auctionActionId, \{ idType: 'auction' \}\)/);
   assert.match(contracts, /async claimSettlementDefault\(id, options = \{\}\) \{\s*await this\.ensureBaseSepoliaWrite\(\);/,
     'the write guard still runs first');
+});
+
+test('close and default send the reviewed artwork, chain and displayed signer through the normal page handlers', async () => {
+  const wallet = '0x1111111111111111111111111111111111111111';
+  for (const [handler, methods] of [['endAuctionOnce', ['getAuction', 'endAuction']],
+    ['claimSettlementDefaultOnce', ['claimSettlementDefault']]]) {
+    for (const displayedWallet of [wallet, null]) {
+      const calls = [];
+      const adapter = { init: async () => {} };
+      for (const method of methods) {
+        adapter[method] = async (id, opts) => {
+          calls.push([method, id, { ...opts }]);
+          return { highestBidder: wallet };
+        };
+      }
+      const ctx = vm.createContext({
+        artwork: { artwork_id: '31', blockchain_id: '31' }, connectedWalletAddress: displayedWallet,
+        window: { ArtSoulContracts: adapter, web3Modal: { getWalletProvider: async () => ({}) } },
+        ensureArtworkWriteEnabled: () => true, confirmAuctionAction: async () => true, getAuctionActionId: () => '37',
+        isZeroAddress: () => false, setAuction() {}, setArtwork() {}, alert() {}, loadArtwork() {}
+      });
+      await vm.runInContext([extractFunction(page, 'getAuctionActionContext'), 'async ' + extractFunction(page, handler),
+        `${handler}()`].join('\n'), ctx);
+      assert.deepEqual(calls, methods.map(method => [method, '37', {
+        idType: 'auction', expectedArtworkId: '31', expectedChainId: 84532, expectedWallet: displayedWallet || undefined
+      }]));
+    }
+  }
 });
 
 test('the confirmation explains the outcome without restating frozen figures', () => {

@@ -779,6 +779,15 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 return '';
             }
 
+            function getAuctionActionContext(expectedWallet = connectedWalletAddress) {
+                return {
+                    idType: 'auction',
+                    expectedArtworkId: artwork.artwork_id || artwork.blockchain_id || '',
+                    expectedChainId: 84532,
+                    expectedWallet: expectedWallet || undefined
+                };
+            }
+
             function hasProtocolId(value) {
                 const normalized = String(value ?? '').trim().toLowerCase();
                 return Boolean(normalized && normalized !== '0' && normalized !== 'none' && normalized !== 'null');
@@ -2248,8 +2257,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     );
                     if (!confirmed) return;
                     await window.ArtSoulContracts.placeBid(auctionActionId, enteredBid.eth, {
-                        expectedArtworkId: artwork.artwork_id || artwork.blockchain_id || '',
-                        expectedWallet: liveWallet, expectedChainId: 84532,
+                        ...getAuctionActionContext(liveWallet),
                         onExtension: (oldEnd, newEnd, block) => setAuction(current => {
                             if (!current || current.ended || String(current.auctionId) !== String(auctionActionId) ||
                                 Number(current.chainId) !== 84532 || block < (current.auctionUpdatedBlock || 0) ||
@@ -2447,6 +2455,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
             async function endAuctionOnce() {
                 if (!ensureArtworkWriteEnabled()) return;
+                const actionContext = getAuctionActionContext();
                 const confirmed = await confirmAuctionAction(
                     'Record the auction close on Base Sepolia? Your wallet pays test network gas. A winning bid opens payment. A round without bids releases the work for another auction.',
                     'End Expired Auction'
@@ -2469,10 +2478,10 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     await window.ArtSoulContracts.init(provider);
 
                     // Get auction details to find the winner
-                    const auctionData = await window.ArtSoulContracts.getAuction(auctionActionId);
+                    const auctionData = await window.ArtSoulContracts.getAuction(auctionActionId, actionContext);
 
                     // End auction on blockchain
-                    await window.ArtSoulContracts.endAuction(auctionActionId);
+                    await window.ArtSoulContracts.endAuction(auctionActionId, actionContext);
 
                     const hasWinner = !isZeroAddress(auctionData.highestBidder);
                     // The adapter has awaited confirmation. Apply the receipt
@@ -2504,6 +2513,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
             async function claimSettlementDefaultOnce() {
                 if (!ensureArtworkWriteEnabled()) return;
+                const actionContext = getAuctionActionContext();
                 const confirmed = await confirmAuctionAction(
                     'Close this expired settlement? The winner did not complete payment within 24 hours. Closing it records the default on-chain: the locked deposit is split between the artist and the platform, the artwork stays unminted, and the creator can auction it again.',
                     'Close Expired Settlement'
@@ -2524,7 +2534,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     if (!provider) return;
 
                     await window.ArtSoulContracts.init(provider);
-                    await window.ArtSoulContracts.claimSettlementDefault(auctionActionId, { idType: 'auction' });
+                    await window.ArtSoulContracts.claimSettlementDefault(auctionActionId, actionContext);
                     setAuction(current => String(current?.auctionId) === String(auctionActionId)
                         ? {...current, ended: true, defaulted: true, status: 'defaulted', state: 'DEFAULTED'} : current);
                     setArtwork(current => window.ArtSoulDB.applyConfirmedAuctionUpdate?.(current) || current);
@@ -2684,9 +2694,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
                     // Complete settlement; the NFT mints only after this succeeds.
                     const txHash = await window.ArtSoulContracts.completeSettlement(auctionActionId, {
-                        expectedArtworkId: artwork.artwork_id || artwork.blockchain_id || '',
-                        expectedWallet: walletAddress,
-                        expectedChainId: 84532,
+                        ...getAuctionActionContext(walletAddress),
                         expectedPaymentWei: reviewedPayment?.toString()
                     });
                     console.log('Settlement tx:', txHash);

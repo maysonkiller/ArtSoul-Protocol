@@ -517,7 +517,7 @@ for (const [handler, method, success] of [
     vm.runInContext([
       extractFunction(artworkSource, 'isSameAddress'),
       extractFunction(artworkSource, 'getLiveProviderAccount'),
-      ...['firstDefined', 'parseEthToWei', 'formatWeiToEth', 'getAuctionHighestBidWei', 'settlementPaymentWei']
+      ...['firstDefined', 'parseEthToWei', 'formatWeiToEth', 'getAuctionHighestBidWei', 'settlementPaymentWei', 'getAuctionActionContext']
         .map(name => extractFunction(artworkSource, name)),
       extractFunction(artworkSource, 'settlementPaymentNotice'),
       extractFunction(artworkSource, handler),
@@ -537,7 +537,7 @@ for (const [handler, method, success] of [
         assert.ok(calls.confirmations[0].includes(`Payment due after deposit: ${shown} test ETH`));
         const [auctionId, options] = calls.arguments;
         assert.equal(auctionId, '73');
-        assert.deepEqual({ ...options }, { expectedArtworkId: '7', expectedWallet: BIDDER, expectedChainId: 84532, expectedPaymentWei: expectedWei });
+        assert.deepEqual({ ...options }, { idType: 'auction', expectedArtworkId: '7', expectedWallet: BIDDER, expectedChainId: 84532, expectedPaymentWei: expectedWei });
       }
       const unquoted = await runPurchase();
       assert.match(unquoted.confirmations[0], /Deposit details are unavailable/);

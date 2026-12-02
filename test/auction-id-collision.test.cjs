@@ -111,6 +111,8 @@ test('prototype writes honor the reviewed artwork and settlement amount without 
   const { api, writes } = adapter({ ...collision, auctions: { ...collision.auctions, 45: row(37, SETTLEMENT_PENDING) } });
   await assert.rejects(api.placeBid(37, '12', { expectedArtworkId: '37' }), /artwork for this auction/);
   await assert.rejects(api.endAuction(37, { expectedArtworkId: '37' }), /artwork for this auction/);
+  await assert.rejects(api.getAuction(37, { expectedArtworkId: '37' }), /artwork for this auction/);
+  await assert.rejects(api.claimSettlementDefault(45, { expectedArtworkId: '31' }), /artwork for this auction/);
   await assert.rejects(api.completeSettlement(45, { expectedArtworkId: '31' }), /artwork for this auction/);
   await assert.rejects(api.completeSettlement(45, { expectedArtworkId: '37', expectedPaymentWei: '8' }), /remaining settlement payment/);
   await assert.rejects(api.completeSettlement(45, { expectedArtworkId: '37', expectedWallet: 'other' }), /winner/);
