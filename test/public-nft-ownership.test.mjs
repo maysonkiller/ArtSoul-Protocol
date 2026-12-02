@@ -118,6 +118,7 @@ test('public NFT consumers use one verified history across cards, filters, saved
     }
   });
   const cardRequest = async query => { const res = response(); await artworks(request(query), res); return res; };
+  const issuerQuery = { chain_id: '84532', artwork_id: '77', core_address: CORE, nft_address: NFT };
   const historyRequest = async () => { const res = response(); await provenance(request({ chain_id: '84532', artwork_id: '77' }), res); return res; };
   const assertOwner = card => {
     assert.equal(card.current_owner_address, OWNER); assert.equal(card.auction_winner_address, FIRST);
@@ -302,6 +303,65 @@ test('public NFT consumers use one verified history across cards, filters, saved
     assert.equal(calls.filter(call => call.name === 'rpc/read_verified_nft_boundary').length, 1, 'same-boundary mutation cannot retry');
   });
 
+  await t.test('an issuer-qualified card requires the exact pair and registration even when the work number matches', async () => {
+    const artwork = rows.v41_artworks[0];
+    artwork.log_index = 5;
+    history.lifecycle[0].event_data.metadataURI = artwork.metadata_uri;
+    const res = await cardRequest(issuerQuery);
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data[0].core_address, CORE);
+    assert.equal(res.body.data[0].nft_address, NFT);
+    assert.equal(res.body.data[0].transaction_hash, artwork.transaction_hash);
+    assertOwner(res.body.data[0]);
+    assert.equal(res.headers['cache-control'], 'private, no-store');
+    const earlierCalls = calls.length;
+    for (const other of [{ core_address: address('c') }, { nft_address: address('d') }]) {
+      const absent = await cardRequest({ ...issuerQuery, ...other });
+      assert.equal(absent.statusCode, 404);
+      assert.equal(absent.body.data, undefined);
+    }
+    for (const invalid of [{ core_address: '' }, { nft_address: CORE }, { artwork_id: ['77'] }, { id: '78' }, { chain_id: '11155111' }]) {
+      assert.equal((await cardRequest({ ...issuerQuery, ...invalid })).statusCode, 400);
+    }
+    assert.equal(calls.length, earlierCalls);
+    history.lifecycle[0].transaction_hash = hash(11);
+    const changed = await cardRequest(issuerQuery);
+    assert.equal(changed.statusCode, 503);
+    assert.equal(changed.body.data, undefined);
+  });
+  await t.test('an issuer-qualified unminted work needs its own registration and bypasses a warm legacy cache', async () => {
+    const artwork = rows.v41_artworks[0];
+    Object.assign(artwork, { minted: false, token_id: null, log_index: 5 });
+    rows.v41_settlements = [];
+    Object.assign(owners[0], { token_id: null, verified: false, current_owner_address: null, first_collector_address: null, latest_transfer: null });
+    history = { transfers: [], complete: false, lifecycle: lifecycle().slice(0, 1), lifecycle_available: true, lifecycle_complete: true };
+    history.lifecycle[0].event_data.metadataURI = artwork.metadata_uri;
+    const scoped = await cardRequest(issuerQuery);
+    assert.equal(scoped.statusCode, 200, JSON.stringify(scoped.body));
+    assert.equal(scoped.body.data[0].minted, false);
+    assert.equal(scoped.body.data[0].current_owner_address, null);
+    history = { ...history, lifecycle: [], lifecycle_available: false, lifecycle_complete: false };
+    assert.equal((await cardRequest(issuerQuery)).statusCode, 503);
+    process.env.ARTSOUL_NFT_OWNERSHIP_ENABLED = 'false';
+    assert.equal((await cardRequest({ id: '77' })).statusCode, 200);
+    const offline = await cardRequest(issuerQuery);
+    assert.equal(offline.statusCode, 404);
+    assert.equal(offline.body.data, undefined);
+  });
+  await t.test('a hide during issuer verification suppresses the qualified card', async () => {
+    const artwork = rows.v41_artworks[0];
+    artwork.log_index = 5;
+    history.lifecycle[0].event_data.metadataURI = artwork.metadata_uri;
+    afterRead = name => {
+      if (name === 'rpc/read_verified_nft_history') {
+        rows.artwork_moderation_visibility = [{ chain_id: 84532, artwork_id: '77', hidden: true }];
+      }
+    };
+    const res = await cardRequest(issuerQuery);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.data, []);
+    assert.deepEqual(res.body.suppressed_artwork_ids, ['v41:84532:77']);
+  });
   await t.test('direct card uses transfer owner, keeps First Collector and suppresses stale listing', async () => {
     const res = await cardRequest({ id: '77' }); assert.equal(res.statusCode, 200); assertOwner(res.body.data[0]);
     assert.equal(res.headers['cache-control'], 'private, no-store');

@@ -1,4 +1,4 @@
-import { allowMethods, sendError, supabaseRest, validateArtworkId } from '../../backend.js';
+import { allowMethods, normalizeWallet, sendError, supabaseRest, validateArtworkId } from '../../backend.js';
 import { getModerationAccess } from '../../moderation-access.js';
 import { PUBLIC_PROFILE_SOURCE } from '../../profile-fields.js';
 import { readArtworkAuraKinds } from '../../platform-artwork-aura.js';
@@ -7,7 +7,7 @@ import { readAuraBorderSetting } from '../../aura-border-setting.js';
 import { allowedArtworkUrl, readArtworkMetadata } from '../../safe-artwork-fetch.js';
 import { readAIValuation } from '../../../features/artwork/ai-valuation-values.js';
 import { MULTIMEDIA_NFT_COVER } from '../../../config/upload-policy.js';
-import { readNftOwnershipConfig, readNftOwnershipBoundary, readNftOwnership, recheckNftOwnership, recheckNftOwnershipBoundary, readWithNftOwnershipRetry } from '../../nft-ownership.js';
+import { readNftHistory, readNftOwnershipConfig, readNftOwnershipBoundary, readNftOwnership, recheckNftOwnership, recheckNftOwnershipBoundary, readWithNftOwnershipRetry } from '../../nft-ownership.js';
 
 const PUBLIC_CHAIN_IDS = [84532, 11155111];
 // The active product chain. Ethereum Sepolia rows stay readable but are never
@@ -510,13 +510,16 @@ async function readPageVisibility(artworks) {
         const batch = ids.slice(offset, offset + 40);
         const filter = batch.length === 1 ? 'eq.' + batch[0] : 'in.(' + batch.join(',') + ')';
         reads.push(supabaseRest('artwork_moderation_visibility?select=chain_id,artwork_id::text,hidden' +
-          `&chain_id=eq.${chain}&artwork_id=${filter}&limit=${batch.length}`));
+          `&chain_id=eq.${chain}&artwork_id=${filter}&limit=${batch.length}`).then(rows => {
+          if (!Array.isArray(rows) || rows.length > batch.length ||
+              rows.some(row => !row || ![chain, String(chain)].includes(row.chain_id) ||
+                !batch.includes(row.artwork_id) || typeof row.hidden !== 'boolean') ||
+              new Set(rows.map(row => row.artwork_id)).size !== rows.length) throw Error('Invalid visibility');
+          return rows;
+        }));
       }
     }
-    const pages = await Promise.all(reads);
-    if (pages.some(rows => !Array.isArray(rows) || rows.some(row => typeof row?.hidden !== 'boolean' ||
-      !PUBLIC_CHAIN_IDS.includes(Number(row.chain_id)) || !protocolId(row.artwork_id)))) throw Error('Invalid visibility');
-    return pages.flat();
+    return (await Promise.all(reads)).flat();
   } catch {
     throw Object.assign(new Error('Artwork visibility is temporarily unavailable. Please retry.'), {
       code: 'ARTWORKS_UNAVAILABLE', statusCode: 503
@@ -791,6 +794,20 @@ function filterCards(cards, query) {
 }
 
 function parseDirectLookup(query = {}) {
+  if (Object.hasOwn(query, 'core_address') || Object.hasOwn(query, 'nft_address')) {
+    const core = typeof query.core_address === 'string' && normalizeWallet(query.core_address);
+    const nft = typeof query.nft_address === 'string' && normalizeWallet(query.nft_address);
+    const id = query.artwork_id;
+    if (!core || !nft || core === nft || core === ZERO_ADDRESS || nft === ZERO_ADDRESS ||
+        ![84532, '84532'].includes(query.chain_id) || (typeof id !== 'string' && !Number.isSafeInteger(id)) ||
+        !/^[1-9][0-9]{0,77}$/.test(id) || BigInt(id) >= 2n ** 256n ||
+        (query.id !== undefined && query.id !== `v41:84532:${id}` && query.id !== String(id))) {
+      throw Object.assign(new Error('Provide the chain, artwork number and both contract addresses.'), {
+        statusCode: 400, code: 'INVALID_ARTWORK_LOOKUP'
+      });
+    }
+    return { chain: CANONICAL_PUBLIC_CHAIN_ID, artworkId: String(id), core, nft };
+  }
   const rawId = validateArtworkId(query.id) || '';
   const compositeMatch = rawId.match(/^v41:(84532|11155111):(\d{1,78})$/);
   if (compositeMatch) {
@@ -1301,6 +1318,7 @@ function getProjectionSnapshot() {
 }
 
 function getDirectProjectionSnapshot(lookup, fresh = false) {
+  if (lookup.core) return getIssuerProjectionSnapshot(lookup);
   if (lookup.chain === CANONICAL_PUBLIC_CHAIN_ID && readNftOwnershipConfig()) return buildDirectProjectionSnapshot(lookup);
   const now = Date.now();
   const key = keyFor(lookup.chain, lookup.artworkId);
@@ -1328,6 +1346,31 @@ function getDirectProjectionSnapshot(lookup, fresh = false) {
     directProjectionCache.delete(directProjectionCache.keys().next().value);
   }
   return promise;
+}
+
+async function getIssuerProjectionSnapshot(lookup) {
+  const config = readNftOwnershipConfig();
+  if (config?.coreAddress !== lookup.core || config?.nftAddress !== lookup.nft) {
+    throw Object.assign(new Error('Artwork not found for this contract pair.'), { statusCode: 404, code: 'ARTWORK_NOT_FOUND' });
+  }
+  const boundary = await readNftOwnershipBoundary();
+  if (boundary?.config.coreAddress !== lookup.core || boundary?.config.nftAddress !== lookup.nft) {
+    throw Object.assign(new Error('Artwork ownership is updating. Please retry.'), { statusCode: 503, code: 'NFT_OWNERSHIP_UNAVAILABLE' });
+  }
+  const snapshot = await buildDirectProjectionSnapshot(lookup, boundary);
+  if (!snapshot.cards.length) return snapshot;
+  const [card] = snapshot.cards;
+  const history = await readNftHistory(card, boundary);
+  const registration = history?.lifecycle[0];
+  if (snapshot.cards.length !== 1 || card.chain_id !== lookup.chain || card.artwork_id !== lookup.artworkId ||
+      !history?.lifecycle_available || (card.minted && !history.rows[0].verified) ||
+      JSON.stringify(history.rows[0]) !== JSON.stringify(snapshot.ownership.rows[0]) ||
+      registration.transaction_hash !== card.transaction_hash || registration.block_number !== Number(card.block_number) ||
+      registration.log_index !== card.registration_log_index || registration.event_data.metadataURI !== card.metadata_uri ||
+      registration.event_data.creator?.toLowerCase() !== card.creator?.toLowerCase()) {
+    throw Object.assign(new Error('Artwork registration is temporarily unavailable.'), { statusCode: 503, code: 'ARTWORKS_UNAVAILABLE' });
+  }
+  return { ...snapshot, ownership: history, cards: [{ ...card, core_address: config.coreAddress, nft_address: config.nftAddress }] };
 }
 
 // Reuse the exact public projection for bounded private bookmark hydration.
@@ -1443,13 +1486,13 @@ export default async function handler(req, res) {
     if (process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true') filteredCards = await withCatalogMintOrigins(filteredCards);
     // Visibility may change while a cold page is hydrating. A failed or late
     // hide read must never publish the hydrated history/card to a public viewer.
-    if (deferredMetadata && (hydratedNow || process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true')) {
+    if (directLookup?.core || (deferredMetadata && (hydratedNow || process.env.ARTSOUL_AURA_SOURCES_ENABLED === 'true'))) {
       const latestVisibility = moderationVisibilityByArtwork(await (creatorScope ? readCreatorVisibility(cards) : readPageVisibility(cards)));
       const lateHidden = cards.filter(card => latestVisibility.get(keyFor(card.chain_id, card.artwork_id))?.hidden === true);
       const blocked = new Set(lateHidden.map(card => card.id));
       for (const id of blocked) if (!suppressedArtworkIds.includes(id)) suppressedArtworkIds.push(id);
       // A late restore is left for the next read, and late hide wins now.
-      filteredCards = filteredCards.filter(card => !blocked.has(card.id));
+      filteredCards = filteredCards.filter(card => !blocked.has(card.id) || moderationAccess.canModerate);
     }
     const data = isDirectArtworkLookup
       ? filteredCards.map(card => ({

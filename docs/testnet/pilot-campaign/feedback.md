@@ -39,3 +39,16 @@ For an unsigned task, write “guest” or “local draft” and “no transacti
 Private security, privacy, copyright and credential reports go to the operator, never to a public issue or community thread. Use **Report** on affected artwork for a complaint, or the published contact if the form is unavailable. Redact private keys, seed phrases, signatures, wallet sessions, account identifiers, RPC keys and private URLs from evidence. Preserve only the case reference in the cohort log. [Help and contact](https://artsoulprotocol.com/docs-protocol#support) | [Published security contact](https://artsoulprotocol.com/.well-known/security.txt) | [Security mailbox](mailto:artsoulprotocol@gmail.com?subject=Security%20report)
 
 The operator checks the expected build and pair first, then compares the receipt with the indexer and the same screen. Record whether the cause is a wallet limitation, network incident, product defect or change request. Assign a retest owner and update the reporter in the original channel. A monitor outage, unsafe indexer state or loss of staffed support also pauses the window. Resume requires a recorded owner/operator decision, working coverage, reconciled receipts, a passing retest of the affected journey, and zero open P1s. Replacing a contract requires fresh end-to-end evidence on the new pair. [Beta triage](../../runbooks/B4_BETA_DEFECT_TRIAGE.md) | [Pause conditions](../CONTROLLED_BETA_ENTRY.md#7-pause-conditions)
+
+## Independent artist and collector research
+
+Interviews can begin before the pilot opens. Ask about the person's last attempt to sell or collect a work before showing ArtSoul. Keep responses and contact details in the private research record. Use a case ID in aggregate reporting.
+
+| Ask or record | Capture privately |
+| --- | --- |
+| What happened the last time you tried to sell or buy a work? | Approximate date, channel, steps, outcome, and any time or money lost. Record the participant's description of what worked as well. |
+| What would make you use the same channel again or try another? | Current alternative, concrete switching condition, reasons to decline, and whether an existing relationship or potential reward influenced the answer. |
+| What, if anything, would you like to do next? | Role, specific action, work or auction if chosen, timing or conditions, and permission for follow-up. Record interest, a commitment, and a completed action as distinct outcomes. |
+| How may we use your response? | Record permission separately for follow-up, anonymous quotation, named attribution and reference contact. Apply only the uses the participant agreed to. |
+
+For each dated cohort, count organizations approached separately from individual people. Count distinct participants per role at each stage, from direct invitation to interview, commitment, attendance, completion and return within a stated window. Report each numerator with its eligible denominator, including declines and drop-offs. Flag dual-role participants when reporting a combined headcount. Exclude founder and team runs from independent counts. Report required retests separately from voluntary returns, and identify any incentives. Connect a completed testnet journey to its dated observation or receipt privately. A mainnet purchase needs separate evidence.

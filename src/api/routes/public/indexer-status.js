@@ -1,7 +1,9 @@
-import { allowMethods, sendError, supabaseRest } from '../../backend.js';
+import { allowMethods, normalizeWallet, sendError, supabaseRest } from '../../backend.js';
+import { parseHealthCount } from '../../../indexer/health-policy.js';
 
 const PUBLIC_CHAIN_IDS = [84532, 11155111];
 const CHAIN_FILTER = `in.(${PUBLIC_CHAIN_IDS.join(',')})`;
+const STATE_COLUMNS = 'chain_id,contract_address,last_indexed_block,last_confirmed_block,confirmation_depth,total_events_indexed,last_indexed_at,status';
 const TABLES = [
   'contract_events',
   'v41_artworks',
@@ -160,13 +162,65 @@ function buildChainStatus(stateRows, tableRows, nowMs = Date.now()) {
 
 export { LIVENESS, describeLiveness, buildChainStatus };
 
+async function issuerStatus(params, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const chainId = PUBLIC_CHAIN_IDS.find(id => String(id) === params.chain_id);
+  const core = typeof params.core_address === 'string' && normalizeWallet(params.core_address);
+  if (!chainId || !core || /^0x0{40}$/.test(core) || Object.hasOwn(params, 'nft_address')) {
+    return res.status(400).json({ error: 'INVALID_INDEXER_SCOPE' });
+  }
+  const unavailable = () => res.status(503).json({ error: 'ISSUER_STATUS_UNAVAILABLE' });
+  const options = { signal: AbortSignal.timeout(5000) };
+  try {
+    // The deployed checkpoint table allows a single Core per chain. A new
+    // issuer must never inherit the previous Core's heartbeat or cursor.
+    const states = await supabaseRest(`indexer_state?select=${STATE_COLUMNS}&chain_id=eq.${chainId}&limit=2`, options);
+    if (!Array.isArray(states) || states.length > 1) return unavailable();
+    const state = states[0];
+    if (!state || Number(state.chain_id) !== chainId || state.contract_address?.toLowerCase() !== core) {
+      return res.status(404).json({ error: 'ISSUER_NOT_INDEXED' });
+    }
+    const indexed = parseHealthCount(state.last_indexed_block);
+    const confirmed = parseHealthCount(state.last_confirmed_block);
+    const depth = parseHealthCount(state.confirmation_depth);
+    if (![indexed, confirmed, depth].every(Number.isFinite) || confirmed > indexed || depth === 0) return unavailable();
+    // Materialized artwork and auction tables are chain-scoped. Only raw
+    // logs with a recorded emitter can supply an issuer-specific observation.
+    const events = await supabaseRest('contract_events?select=chain_id,contract_address,event_name,block_number,log_index,transaction_hash,indexed_at' +
+      `&chain_id=eq.${chainId}&contract_address=eq.${core}&block_number=lte.${confirmed}&order=block_number.desc,log_index.desc&limit=1`, options);
+    if (!Array.isArray(events) || events.length > 1) return unavailable();
+    const event = events[0];
+    if (events.length && (!event || event.contract_address !== core || Number(event.chain_id) !== chainId ||
+        !(parseHealthCount(event.block_number) <= confirmed) || !Number.isFinite(parseHealthCount(event.log_index)) ||
+        !/^0x[0-9a-f]{64}$/i.test(event.transaction_hash))) return unavailable();
+    const scope = { chain_id: chainId, core_address: core };
+    return res.status(200).json({
+      success: true,
+      source: 'issuer_indexer_status',
+      scope,
+      indexer: {
+        chain_id: chainId, contract_address: core, status: state.status, last_indexed_at: state.last_indexed_at,
+        last_indexed_block: indexed, last_confirmed_block: confirmed, confirmation_depth: depth,
+        ...describeLiveness(state, Date.now()), response_max_age_seconds: 0
+      },
+      latest_core_event: event ? { ...summarizeLatest(event), contract_address: core, log_index: parseHealthCount(event.log_index) } : null
+    });
+  } catch {
+    return unavailable();
+  }
+}
+
 export default async function handler(req, res) {
   if (!allowMethods(req, res, ['GET'])) return;
+  const params = req.query || {};
+  if (['chain_id', 'core_address', 'nft_address'].some(key => Object.hasOwn(params, key))) {
+    return issuerStatus(params, res);
+  }
 
   try {
     const warnings = [];
     const stateRows = await query(
-      `indexer_state?select=chain_id,contract_address,last_indexed_block,last_confirmed_block,confirmation_depth,total_events_indexed,last_indexed_at,status&chain_id=${CHAIN_FILTER}&order=chain_id.asc`,
+      `indexer_state?select=${STATE_COLUMNS}&chain_id=${CHAIN_FILTER}&order=chain_id.asc`,
       warnings
     );
     const tableRows = {

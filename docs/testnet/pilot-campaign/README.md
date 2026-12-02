@@ -22,3 +22,5 @@
 **Show control** moves focus to the real control. You decide whether to use it. **Next** and **Back** step through the guide. **Finish guide** ends the last step. **Dismiss** pauses it, **Resume guide** continues, and **Skip guide** ends the path. A reload should leave you where you are. Use **How it works** to return later. Test ETH has no financial value. Participation confers no entitlement to Genesis, an airdrop, rewards or mainnet assets.
 
 [Participant walkthroughs](journeys.md) | [Invitation drafts](invitations.md) | [Seven-day operator plan](operator-week.md)
+
+[How independent artist and collector feedback is recorded](feedback.md#independent-artist-and-collector-research)
