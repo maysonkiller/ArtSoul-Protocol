@@ -4215,7 +4215,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                             </div>
                             <aside className="artwork-page-right">
                                 {twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
-                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareIntent && <> · <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
+                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareIntent && <> / <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
                                 {guidancePanel}
                                 {detailsPanel}
                                 {!issuerView && legacyPanel}
