@@ -40,14 +40,26 @@ test('two finalized nodes must identify the same original phase commitment on th
     const at = { blockNumber: block.number, transactionHash: lock, blockHash, transactionIndex: '0x0' };
     const commitment = expectedPhaseCommitment(84532, address, review.phases);
     const event = new Interface(['event ConfigurationLocked(bytes32 indexed commitment,uint256 chainId)']);
+    const views = new Interface(['function name() view returns (string)', 'function maxSupply() view returns (uint32)']);
     const log = { ...at, address, ...event.encodeEventLog('ConfigurationLocked', [commitment, 84532]), logIndex: '0x0' };
     const receipt = { ...at, status: '0x1', logs: [log] };
-    const node = () => async (method, params) => {
+    const node = (name = 'Studio', supply = 3) => async (method, params) => {
         if (method === 'eth_chainId') return '0x14a34';
-        if (method === 'eth_getBlockByNumber') return block;
+        if (method === 'eth_getBlockByNumber') {
+            if (params[0] === 'finalized') return { number: '0x20', hash: '0x' + '4'.repeat(64) };
+            assert.deepEqual(params, [block.number, false]);
+            return block;
+        }
         if (method === 'eth_getCode') {
             assert.deepEqual(params, [address, { blockHash, requireCanonical: true }]);
             return code;
+        }
+        if (method === 'eth_call') {
+            const [call, atBlock] = params;
+            assert.equal(call.to, address);
+            assert.deepEqual(atBlock, { blockHash, requireCanonical: true });
+            const getter = views.parseTransaction(call).name;
+            return views.encodeFunctionResult(getter, [getter === 'name' ? name : supply]);
         }
         assert.equal(method, 'eth_getTransactionReceipt');
         assert.deepEqual(params, [lock]);
@@ -56,6 +68,10 @@ test('two finalized nodes must identify the same original phase commitment on th
     const check = providers => checkCollectionPhaseLock(draft, address, runtime, lock, providers);
     const result = await check([node(), node()]);
     assert.equal(result.receipt.transactionHash, lock);
+    assert.equal(result.collectionName, review.collectionName);
+    assert.equal(result.maxSupply, review.maxSupply);
+    await assert.rejects(check([node('Different'), node('Different')]), /collection name differs/);
+    await assert.rejects(check([node(), node('Studio', 4)]), /maximum supply differs/);
     const rpc = node();
     await assert.rejects(check([rpc, rpc]), /independent RPC/);
     await assert.rejects(check([rpc, async (method, params) => method === 'eth_getCode' ? '0x60' : rpc(method, params)]), /runtime differs/);

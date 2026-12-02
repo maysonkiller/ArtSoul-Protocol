@@ -322,23 +322,37 @@ describe('Additive Collection Launch security and accounting', function () {
   });
 
   it('uses the lowest funded winning bid for both the auction editions and the linked public mint', async () => {
+    const {readEditionOpeningReceipts} = await import('../scripts/read-collection-opening-receipts.mjs');
     const collection = await configured([
       phase({kind: 2, allocation: 2, walletLimit: 1, price: eth('0.25')}),
       phase({start: start + 100, end: start + 200, allocation: 1, walletLimit: 1, price: 0, priceSource: 1})
     ], 3);
     const [highest, marginal, losing, publicBuyer, refundRecipient] = signers.slice(2, 7);
+    const height = await provider.getBlockNumber();
+    const [lock] = await collection.queryFilter(collection.filters.ConfigurationLocked(), height - 1, height);
     await tx(collection.connect(losing).bid(0, {value: eth('0.5')}));
     await tx(collection.connect(highest).bid(0, {value: eth('10')}));
-    await tx(collection.connect(marginal).bid(0, {value: eth('1')}));
+    const offered = await tx(collection.connect(marginal).bid(0, {value: eth('1')}));
     await time(start + 100);
-    await tx(collection.finalizeAuction(0));
+    const settled = await tx(collection.finalizeAuction(0));
     assert.equal((await collection.phase(0))[1].clearingPrice, eth('1'));
     assert.equal(await collection.mintPrice(1), eth('1'));
 
     await tx(collection.connect(highest).claimAuction(0, highest.address));
-    await tx(collection.connect(marginal).claimAuction(0, marginal.address));
+    const minted = await tx(collection.connect(marginal).claimAuction(0, refundRecipient.address));
     assert.equal(await collection.ownerOf(1), highest.address);
-    assert.equal(await collection.ownerOf(2), marginal.address);
+    assert.equal(await collection.ownerOf(2), refundRecipient.address);
+    const rpc = (method, params) => network.provider.send(method, params);
+    const head = await rpc('eth_getBlockByNumber', ['latest', false]);
+    const runtime = ethers.keccak256(await provider.getCode(collection.target));
+    const entry = await collection.bids(0, marginal.address);
+    const provenance = await readEditionOpeningReceipts(rpc, head, collection.target, runtime, {
+      tokenId: 2n, payer: await collection.firstCollector(2), recipient: refundRecipient.address, allocation: 2n,
+      reserve: eth('0.25'), bidAmount: entry.amount, sequence: entry.sequence,
+      lock: {blockNumber: lock.blockNumber, blockHash: lock.blockHash, transactionIndex: lock.transactionIndex, transactionHash: lock.transactionHash, logIndex: lock.index}
+    }, {bid: offered.hash, settlement: settled.hash, issuance: minted.hash});
+    assert.equal(provenance.unitPriceWei, eth('1').toString());
+    assert.equal(provenance.winners, 2);
     const publicSale = collection.connect(publicBuyer);
     await fail(publicSale.mintPhase(1, 1, 0, [], publicBuyer.address, {value: eth('10')}), 'IncorrectPayment');
     await tx(publicSale.mintPhase(1, 1, 0, [], publicBuyer.address, {value: eth('1')}));

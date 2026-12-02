@@ -97,8 +97,22 @@ node scripts/check-collection-phase-lock.mjs draft.json COLLECTION_ADDRESS RUNTI
 
 The read-only checker reconstructs the contract's commitment to the chain, collection address, both phase configurations and the empty forge. It compares the event, transaction position, runtime and finalized block on both providers. A legitimate opening retry or delayed close may move a live schedule after the original lock. The check uses the original event so the author can still prove the agreed launch terms. Separate settlement and issuance receipts establish the sale and token.
 
+The phase commitment omits constructor fields. For both templates the checker also reads the collection name and maximum supply on each node at the lock receipt's exact block hash and matches them to the original draft. Review the symbol, metadata prefix and recipient addresses separately before deployment.
+
 On an isolated EVM both collection formats accepted the browser export, finalized a paid auction and minted to the winner's nominated recipient. The candidate now preserves the paying auction winner as First Collector for gifted editions as well as opening works. The recipient is the first owner. This changes fresh collection bytecode without changing storage layout. A public Base Sepolia deployment, lock, settlement and issuance remain to be verified.
 
 The production build served the builder locally in Chromium at 390px and 1280px. Both runs imported a first-work draft, downloaded the expected reserve and allocations from Review, and recorded zero write requests, page exceptions or horizontal overflow. Reproduce the configuration and receipt tests with `node --test test/collection-phase-lock.test.mjs test/collection-metadata-preflight.test.mjs test/collection-capabilities.test.mjs`. Run the two compiled launch suites with `npx hardhat --config hardhat.local.config.cjs --network hardhat test test/CollectionLaunch.test.cjs test/launch/PartnerFirstWorkLaunch.test.cjs`.
 
 On November 28 the issued first-work check also began comparing the collection's immutable fee receiver with the treasury reported by the pinned Base Sepolia Core. Both reads use the same finalized block hash. Two providers confirmed the Core runtime and returned `0x1d631b6570895c02e1a789FE934a9A2332Fd7A19` at [block 64,493,072](https://sepolia.basescan.org/block/64493072). The read-only report includes the verified recipient. A collection pointing elsewhere or a zero treasury fails the check before the metadata fetch.
+
+### Verify one issued auction edition
+
+Use the author's original editions draft, the reviewed collection address and initialized runtime hash, the expected SHA-256 of that token's metadata, and the mint recipient agreed with the bidder. Supply the four transaction hashes in execution order. Use the same two independent Base Sepolia RPC providers configured for the phase check above.
+
+```sh
+node scripts/check-collection-metadata.mjs --edition draft.json METADATA_SHA256 COLLECTION_ADDRESS RUNTIME_KECCAK256 TOKEN_ID MINT_RECIPIENT LOCK_TX BID_TX SETTLEMENT_TX MINT_TX
+```
+
+The reader checks the original phase lock, the individual funded bid, the auction clearing price and delivery of the specified token. It checks the paying First Collector against the stored winning bid and reports the original mint recipient and the current Owner separately. A sold-out auction sets the linked public mint price. A positive bid in an undersubscribed auction can buy an edition at the reserve while the linked public mint stays closed. The bid amount and the settled unit price are separate fields. A settlement shared by several winners counts once at auction level.
+
+The local EVM rehearsal verified the second of two winning editions delivered to the payer's chosen recipient. The public Base Sepolia deployment, payment and issuance receipts for this template are still outstanding.

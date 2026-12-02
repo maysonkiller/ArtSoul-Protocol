@@ -1,7 +1,7 @@
 import { AbiCoder, Interface, ZeroAddress, ZeroHash, keccak256 } from 'ethers';
 import { hasFirstWorkMint, parseDraft, parseEth, reviewConfig, scheduleTimestamp, supportsPhaseCallReview } from './launch-config.js';
 
-const phaseTuple = 'tuple(uint8 kind,uint64 start,uint64 end,uint32 allocation,uint32 walletLimit,uint256 price,bytes32 merkleRoot,bool enabled,bool rollover,uint8 priceSource,bool fallbackEnabled,uint256 fallbackPrice)';
+export const phaseTuple = 'tuple(uint8 kind,uint64 start,uint64 end,uint32 allocation,uint32 walletLimit,uint256 price,bytes32 merkleRoot,bool enabled,bool rollover,uint8 priceSource,bool fallbackEnabled,uint256 fallbackPrice)';
 const launch = new Interface(['function addPhase(' + phaseTuple + ' config)', 'function lockConfiguration()']);
 
 // These are untargeted calls for review. Constructor terms and the release address
