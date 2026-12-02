@@ -28,7 +28,7 @@ const RUNTIME = {
   'src/ui/navigation-manager.js': { version: 8, sha256: '618e006edefcf241' },
   'src/ui/artwork-url.js': { version: 4, sha256: '48e73eece04d475c' },
   'src/ui/components/artwork-card.js': { version: 55, sha256: 'b0f3006b1e47cfd3' },
-  'contracts-integration.js': { version: 24, sha256: '6652b488314612ee' },
+  'contracts-integration.js': { version: 24, sha256: '003a464154cedbdf' },
   'modal-system.js': { version: 2, sha256: 'dc931033974954d0' },
   'webmcp-tools.js': { version: 50, sha256: '0da68dff18555d52' },
   'voice-phrase-bank.js': { version: 3, sha256: 'b0d57226d19bbb01' },

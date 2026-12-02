@@ -40,10 +40,10 @@ function projection(overrides = {}) {
 
 const functionNames = [
   'normalizeTimestampMs', 'firstPositiveTimestamp', 'firstDefined', 'parseEthToWei',
-  'formatWeiToEth', 'getAuctionHighestBidWei', 'settlementPaymentNotice', 'getAuctionStartingBidWei', 'calculateMinimumBidDetails',
+  'formatWeiToEth', 'getAuctionHighestBidWei', 'settlementPaymentWei', 'settlementPaymentNotice', 'getAuctionStartingBidWei', 'calculateMinimumBidDetails',
   'projectedAuctionFromArtwork', 'mergeProjectedAuction',
   'bidIdentity', 'advanceBidCursor', 'applyLiveAuctionProjection', 'refreshLiveBidActivity',
-  'getAuctionActionId', 'isZeroAddress', 'isSameAddress', 'hasProtocolId', 'loadArtwork', 'startReceiptProjectionRefresh'
+  'getAuctionActionId', 'isZeroAddress', 'isSameAddress', 'hasProtocolId', 'hasIssuer', 'loadArtwork', 'startReceiptProjectionRefresh'
 ];
 
 function page({ getArtwork, getLiveAuctionActivity, getProfile, getArtworkProvenance, hydrateBidderProfiles } = {}) {

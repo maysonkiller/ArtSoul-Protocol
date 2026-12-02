@@ -10,6 +10,8 @@ On December 2 at 10:38 UTC, the apex upload configuration still selected the pro
 
 **Remaining handoffs for this release**
 
+In the local rehearsal the browser client registered a work, opened the first auction, placed a bid, closed the auction and settled against the payout Core. Tests exercised both a zero and a positive remaining payment, a single withdrawal and an expired settlement. An incorrect issuer or changed payment stopped the request before submission. The operator still needs a fresh work on the hosted release. [Publication test](../../../test/TreasuryBoundOrdinaryArt.test.cjs) · [Collector and withdrawal test](../../../test/OrdinaryArtAuctions.test.cjs)
+
 | Who | Action and acceptance evidence |
 | --- | --- |
 | Database and indexer operator | After authorization, install migrations 022 and 025 and import the two reviewed registration blocks. Read back work 1 and its checkpoint. Separately enable continuous intake for the release environment, verify a fresh work, restart the worker and confirm its public history once. [Registration and restart procedure](../ORDINARY_MARKET_REHEARSAL_2026-11-25.md#private-indexer-replay-of-the-signed-registration) |

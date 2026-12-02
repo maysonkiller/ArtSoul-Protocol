@@ -318,6 +318,12 @@ class ArtSoulContracts {
         this.ordinaryIssuer = null;
     }
 
+    isConfiguredPrototype() {
+        const { core, nft } = CONTRACTS.baseSepolia;
+        return core.toLowerCase() === '0x43368f7e2d5f11f4b7e11928d66d3f4a5a4e4cef' &&
+            nft.toLowerCase() === '0xf061f70503c37cf2196a28f4785e524d0fb32538';
+    }
+
     getConfiguredOrdinaryIssuer(networkKey = 'baseSepolia') {
         const addresses = CONTRACTS[networkKey];
         const coreMatches = addresses.core.toLowerCase() === ORDINARY_ISSUER.core_address;
