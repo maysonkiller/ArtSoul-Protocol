@@ -22,6 +22,7 @@ function adapter({ auctions = {}, artworks = {}, auctionError } = {}) {
   const calls = [];
   const writes = [];
   api.coreContract = {
+    getAddress: async () => '0x0000000000000000000000000000000000000001',
     auctions: async id => {
       calls.push(['auction', String(id)]);
       if (auctionError) throw auctionError;

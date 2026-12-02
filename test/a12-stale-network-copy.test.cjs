@@ -70,10 +70,13 @@ test('all consumers receive the updated shared runtime assets', () => {
     assert.match(source, /header-prepaint\.js\?v=12/, path);
     assert.match(source, /avatar-dropdown\.js\?v=77/, path);
   }
+  const contractVersion = read('upload.html').match(/contracts-integration\.js\?v=(\d+)/)?.[1];
+  assert.ok(Number(contractVersion) >= 23);
   for (const path of contractPages) {
-    assert.match(read(path), /contracts-integration\.js\?v=22/, path);
+    assert.equal(read(path).match(/contracts-integration\.js\?v=(\d+)/)?.[1], contractVersion, path);
   }
-  assert.match(read('gallery.html'), /gallery-contract-runtime\.js\?v=3/);
+  const galleryVersion = read('gallery.html').match(/gallery-contract-runtime\.js\?v=(\d+)/)?.[1];
+  assert.ok(Number(galleryVersion) >= 4);
 });
 
 test('A12 production acceptance is durable and reconciled across handoff and backlogs', () => {
