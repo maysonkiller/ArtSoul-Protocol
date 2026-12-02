@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MaxUint256 } from 'ethers';
+import { Interface, MaxUint256, toQuantity } from 'ethers';
 import { readOrdinaryRegistration } from '../src/indexer/nft-deployment-proof.js';
 import { verifyPairReading } from '../scripts/read-reviewed-ordinary-pair.mjs';
 import { ingestOrdinaryReceipt } from '../scripts/read-ordinary-receipt.mjs';
 import { registrationFixture } from './helpers/ordinary-registration-postgres.mjs';
+import { discoverOrdinaryRegistrations } from '../scripts/read-ordinary-registration-range.mjs';
 
 test('registration intake preserves exact Solidity URI bytes and requires one canonical event and the same stored work', async () => {
     const read = (options = {}) => {
@@ -31,4 +32,56 @@ test('registration intake preserves exact Solidity URI bytes and requires one ca
         [f.providers[0], other.providers[1]]), /disagree/);
     await assert.rejects(ingestOrdinaryReceipt('registration', noDatabase, f.pair, f.location,
         [f.providers[0], f.providers[0]]), /independent/);
+});
+
+test('finalized range discovery verifies every increment in workCount and the original registration receipt', async () => {
+    const f = registrationFixture(91);
+    const height = f.location.blockNumber;
+    const previousHash = '0x' + '35'.repeat(32);
+    const abi = new Interface(['function workCount() view returns (uint256)',
+        'event ArtworkRegistered(uint256 indexed artworkId,address indexed creator,string metadataURI)']);
+    function providers({ missing = false, foreign = false, wrongReceipt = false, empty = false, notFinalized = false } = {}) {
+        return f.providers.map((base, index) => Object.assign(async (method, params) => {
+            if (method === 'eth_getBlockByNumber' && params[0] === toQuantity(height - 1)) {
+                return { number: toQuantity(height - 1), hash: previousHash };
+            }
+            if (method === 'eth_getBlockByNumber' && params[0] === 'finalized' && notFinalized) {
+                return { number: toQuantity(height - 1), hash: previousHash };
+            }
+            if (method === 'eth_getCode' && params[1].blockHash === previousHash) return '0x6001';
+            if (method === 'eth_call' && params[0].data === abi.encodeFunctionData('workCount')) {
+                const count = params[1].blockHash === previousHash && !empty ? MaxUint256 - 1n : MaxUint256;
+                assert.equal(params[0].to, f.pair.coreAddress);
+                assert.equal(params[1].requireCanonical, true);
+                return abi.encodeFunctionResult('workCount', [count]);
+            }
+            if (method === 'eth_getLogs') {
+                assert.deepEqual(params, [{ address: f.pair.coreAddress, topics: [abi.getEvent('ArtworkRegistered').topicHash],
+                    fromBlock: toQuantity(height), toBlock: toQuantity(height) }]);
+                if (missing || empty) return [];
+                const receipt = await base('eth_getTransactionReceipt', [f.location.transactionHash]);
+                return [{ ...receipt.logs[0], removed: false,
+                    ...(foreign && index === 1 && { address: f.pair.nftAddress }),
+                    ...(wrongReceipt && { logIndex: '0x1' }) }];
+            }
+            return base(method, params);
+        }, { origin: base.origin }));
+    }
+    const read = (settings, predecessor = previousHash) => discoverOrdinaryRegistrations(f.pair, height, height, providers(settings), predecessor);
+    const found = await read({});
+    assert.equal(found.rpcReadings, 2);
+    assert.equal(found.workCountBefore, String(MaxUint256 - 1n));
+    assert.equal(found.workCountAfter, String(MaxUint256));
+    assert.equal(found.registrations.length, 1);
+    assert.equal(found.registrations[0].artworkId, String(MaxUint256));
+    assert.equal(found.registrations[0].transactionHash, f.location.transactionHash);
+    assert.equal(found.registrations[0].logIndex, f.location.logIndex);
+    assert.equal(found.registrations[0].metadataUriHex, '0x6100ff');
+    assert.deepEqual((await read({ empty: true })).registrations, []);
+    await assert.rejects(read({ missing: true }), /count differs/);
+    await assert.rejects(read({ foreign: true }), /Invalid registration log/);
+    await assert.rejects(read({ wrongReceipt: true }), /ambiguous ordinary registration/);
+    await assert.rejects(read({ notFinalized: true }), /not finalized/);
+    await assert.rejects(read({}, '0x' + '22'.repeat(32)), /predecessor/);
+    await assert.rejects(discoverOrdinaryRegistrations(f.pair, height, height + 1000, []), /1 to 1000/);
 });

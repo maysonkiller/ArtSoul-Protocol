@@ -4,6 +4,8 @@ import { ZeroAddress, ZeroHash, toQuantity } from 'ethers';
 import pg from 'pg';
 import { readOrdinaryResalePurchase, readOrdinarySettlement } from '../src/indexer/nft-deployment-proof.js';
 import { checkOrdinaryHistoryContinuity, commitOrdinaryHistory, ordinaryHistoryProgress } from '../src/indexer/ordinary-nft-history.js';
+import { commitOrdinaryRegistrationRange, ordinaryRegistrationProgress } from '../src/indexer/ordinary-registration-history.js';
+import { discoverOrdinaryRegistrations } from './read-ordinary-registration-range.mjs';
 import { checkOrdinaryTransferRange } from './read-ordinary-transfer-range.mjs';
 import { InputError, readReviewedOrdinaryPair, verifyPairReading } from './read-reviewed-ordinary-pair.mjs';
 import { sequencedRead } from './serve-rehearsal-review.mjs';
@@ -27,16 +29,18 @@ async function readSnapshot(pool, read) {
     }
 }
 
-export async function syncOrdinaryHistory({ pool, preview = false, pair, origin, providers, maxBlocks }) {
+export async function syncOrdinaryHistory({ pool, preview = false, pair, origin, providers, maxBlocks, registrationsOnly = false }) {
     if (pair.chainId !== 84532 || !Number.isSafeInteger(origin.fromBlock) || origin.fromBlock < 1 ||
         !hash(origin.previousBlockHash) || !Number.isSafeInteger(maxBlocks) || maxBlocks < 1 || maxBlocks > 10000) {
-        throw new InputError('Supply a Base Sepolia pair, a reviewed zero-supply predecessor, and a range of 1 to 10000 blocks.');
+        throw new InputError('Supply a Base Sepolia pair, a reviewed origin block and predecessor hash, and a bounded range.');
     }
+    if (registrationsOnly && maxBlocks > 1000) throw new InputError('Registration windows are limited to 1000 blocks.');
     requireIndependentProviders(providers);
     if (preview && !pool) throw new InputError('Select a private checkpoint database for the preview.');
-    let next = { ...origin, bootstrap: true, supply: '0' };
-    if (preview) next = await readSnapshot(pool, client => ordinaryHistoryProgress(client, pair, origin));
-    else if (pool) next = await ordinaryHistoryProgress(pool, pair, origin);
+    let next = { ...origin, bootstrap: true, supply: '0', workCount: '0' };
+    const progress = registrationsOnly ? ordinaryRegistrationProgress : ordinaryHistoryProgress;
+    if (preview) next = await readSnapshot(pool, client => progress(client, pair, origin));
+    else if (pool) next = await progress(pool, pair, origin);
     const heads = await Promise.all(providers.map(rpc => finalizedBlock(pair.chainId, rpc)));
     const common = BigInt(heads[0].number) <= BigInt(heads[1].number) ? heads[0] : heads[1];
     await Promise.all(providers.map((rpc, i) => confirmFinalizedBlock(rpc, heads[i], common)));
@@ -45,7 +49,23 @@ export async function syncOrdinaryHistory({ pool, preview = false, pair, origin,
     const blockNumber = Math.min(next.fromBlock + maxBlocks - 1, finalized);
     if (next.fromBlock > blockNumber) {
         if (common.hash.toLowerCase() !== next.previousBlockHash) throw new Error('Ordinary finalized head differs from the checkpoint');
-        return { status: next.bootstrap ? 'awaiting-first-range' : 'caught-up', throughBlock: finalized, blockHash: common.hash };
+        return { status: next.fromBlock === origin.fromBlock ? 'awaiting-first-range' : 'caught-up', throughBlock: finalized, blockHash: common.hash };
+    }
+    if (registrationsOnly) {
+        const batch = await discoverOrdinaryRegistrations(pair, next.fromBlock, blockNumber, providers, next.previousBlockHash);
+        if (batch.workCountBefore !== next.workCount || (blockNumber === finalized && batch.blockHash !== common.hash.toLowerCase())) {
+            throw new Error('Registration range differs from the previous work count or finalized head.');
+        }
+        const persist = pool && !preview;
+        if (persist) await commitOrdinaryRegistrationRange(pool, pair, origin, batch);
+        if (preview) {
+            const current = await readSnapshot(pool, client => progress(client, pair, origin));
+            if (current.fromBlock !== next.fromBlock || current.previousBlockHash !== next.previousBlockHash ||
+                current.workCount !== next.workCount) throw new Error('Ordinary registration history checkpoint changed');
+        }
+        return { status: persist ? 'committed' : 'verified', fromBlock: next.fromBlock, throughBlock: blockNumber,
+            blockHash: batch.blockHash, previousBlockHash: next.previousBlockHash, finalized,
+            workCountBefore: batch.workCountBefore, workCountAfter: batch.workCountAfter, registrations: batch.registrations.length };
     }
     const tag = toQuantity(blockNumber);
     const endpoint = blockNumber === finalized ? common : await providers[0]('eth_getBlockByNumber', [tag, false]);
@@ -75,8 +95,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     let pool;
     try {
         const [file, start, predecessor, mode = '--read-only', ...extra] = process.argv.slice(2);
-        if (!file || !/^[1-9]\d*$/.test(start) || !hash(predecessor) || !['--read-only','--preview-next','--once','--follow'].includes(mode) || extra.length) {
-            throw new InputError('Usage: node scripts/sync-ordinary-history.mjs PAIR FIRST_BLOCK PREDECESSOR_HASH [--read-only|--preview-next|--once|--follow]');
+        const registrationsOnly = extra.length === 1 && extra[0] === '--registrations';
+        if (!file || !/^[1-9]\d*$/.test(start) || !hash(predecessor) || !['--read-only','--preview-next','--once','--follow'].includes(mode) ||
+            (extra.length && !registrationsOnly)) {
+            throw new InputError('Usage: node scripts/sync-ordinary-history.mjs PAIR FIRST_BLOCK PREDECESSOR_HASH [--read-only|--preview-next|--once|--follow] [--registrations]');
         }
         const pair = await readReviewedOrdinaryPair(file);
         const urls = [process.env.ARTSOUL_ORDINARY_RPC_URL, process.env.ARTSOUL_ORDINARY_RPC_CHECK_URL];
@@ -92,14 +114,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         let retryMs = 5000;
         for (;;) {
             try {
-                const result = await syncOrdinaryHistory({ pool, preview: mode === '--preview-next', pair, origin, providers, maxBlocks });
+                const result = await syncOrdinaryHistory({ pool, preview: mode === '--preview-next', pair, origin, providers, maxBlocks, registrationsOnly });
                 console.log(JSON.stringify(result));
                 if (mode !== '--follow') break;
                 retryMs = 5000;
                 await delay(result.status !== 'committed' || result.throughBlock === result.finalized ? 60000 : 1000);
             } catch (error) {
                 const retryable = error.name === 'TimeoutError' || error.message === 'fetch failed' ||
-                    /^RPC HTTP failure on eth_/.test(error.message) || error.message === 'Ordinary NFT history checkpoint changed' ||
+                    /^RPC HTTP failure on eth_/.test(error.message) || ['Ordinary NFT history checkpoint changed',
+                        'Ordinary registration history checkpoint changed'].includes(error.message) ||
                     ['40001','40P01','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(error.code);
                 if (mode !== '--follow' || !retryable) throw error;
                 console.error('Ordinary history temporarily unavailable. Retrying from the last committed range.');

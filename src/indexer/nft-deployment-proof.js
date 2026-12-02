@@ -7,6 +7,7 @@ const getters = new Interface([
     'function nft() view returns (address)',
     'function core() view returns (address)',
     'function totalSupply() view returns (uint256)',
+    'function workCount() view returns (uint256)',
     'function protocolTreasury() view returns (address)',
     'function ecosystemTreasury() view returns (address)',
     'function refundProgress(uint256) view returns (uint256 cursor,uint256 total)',
@@ -299,6 +300,56 @@ export async function readOrdinaryRegistration(listener, options) {
         const work = await readField(send, proof.coreAddress, block, getters, 'works', [artworkId]);
         if (work.creator !== creator || work.metadata !== metadataUriHex) throw new Error('Registration and finalized work disagree');
         return { ...proof, transactionHash, logIndex, artworkId: artworkId.toString(), creator: creator.toLowerCase(), metadataUriHex };
+    }, 'nft');
+}
+
+// Registrations may precede the first mint. Their coverage is the Core's
+// monotonically increasing work count over this exact finalized interval.
+export async function readOrdinaryRegistrationRange(listener, options) {
+    const { fromBlock, blockNumber } = options;
+    if (options.chainId !== 84532 || !Number.isSafeInteger(fromBlock) || fromBlock < 1 ||
+        !Number.isSafeInteger(blockNumber) || blockNumber < fromBlock || blockNumber - fromBlock >= 1000) {
+        throw new Error('Choose a range of 1 to 1000 Base Sepolia blocks.');
+    }
+    return readAtNftDeployment(listener, options, async (send, proof, endpoint) => {
+        const previousTag = '0x' + (fromBlock - 1).toString(16);
+        const previous = await send('eth_getBlockByNumber', [previousTag, false]);
+        if (previous?.number !== previousTag || !matches(hashPattern, previous.hash) || !nonzero(previous.hash) ||
+            (options.previousBlockHash !== undefined && options.previousBlockHash !== previous.hash.toLowerCase())) {
+            throw new Error('Registration range predecessor differs from the requested continuation.');
+        }
+        const start = { blockHash: previous.hash.toLowerCase(), requireCanonical: true };
+        const code = await send('eth_getCode', [proof.coreAddress, start]);
+        let before = 0n;
+        if (code !== '0x') {
+            if (!matches(/^0x(?:[0-9a-f]{2})+$/i, code) || keccak256(code) !== proof.coreCodeHash) {
+                throw new Error('Unexpected registration predecessor runtime.');
+            }
+            [before] = await readField(send, proof.coreAddress, start, getters, 'workCount', []);
+        }
+        const [after] = await readField(send, proof.coreAddress, endpoint, getters, 'workCount', []);
+        if (after < before || after - before > 100n) throw new Error('Invalid registration count or range exceeds 100 registrations.');
+        const topic = getters.getEvent('ArtworkRegistered').topicHash;
+        const logs = await send('eth_getLogs', [{ address: proof.coreAddress, topics: [topic],
+            fromBlock: '0x' + fromBlock.toString(16), toBlock: '0x' + blockNumber.toString(16) }]);
+        if (!Array.isArray(logs) || logs.length !== Number(after - before)) throw new Error('Registration count differs from the Core.');
+        const locations = logs.map(log => {
+            if (!log || log.removed !== false || log.address?.toLowerCase() !== proof.coreAddress ||
+                log.topics?.length !== 3 || log.topics[0]?.toLowerCase() !== topic || !matches(hashPattern, log.topics[1]) ||
+                !matches(quantityPattern, log.blockNumber) || !matches(quantityPattern, log.logIndex) ||
+                !matches(hashPattern, log.blockHash) || !nonzero(log.blockHash) ||
+                !matches(hashPattern, log.transactionHash) || !nonzero(log.transactionHash)) throw new Error('Invalid registration log.');
+            const height = Number(BigInt(log.blockNumber)), logIndex = Number(BigInt(log.logIndex));
+            if (height < fromBlock || height > blockNumber || !Number.isSafeInteger(logIndex)) throw new Error('Invalid registration location.');
+            return { artworkId: BigInt(log.topics[1]).toString(), blockNumber: height,
+                blockHash: log.blockHash.toLowerCase(), transactionHash: log.transactionHash.toLowerCase(), logIndex };
+        }).sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
+        if (locations.some((row, i) => BigInt(row.artworkId) !== before + BigInt(i + 1) ||
+            (i > 0 && row.blockNumber === locations[i-1].blockNumber && row.logIndex === locations[i-1].logIndex))) {
+            throw new Error('Registration sequence differs from the Core.');
+        }
+        return { ...proof, fromBlock, previousBlockHash: start.blockHash, workCountBefore: before.toString(),
+            workCountAfter: after.toString(), locations };
     }, 'nft');
 }
 

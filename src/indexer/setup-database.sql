@@ -29,6 +29,7 @@ BEGIN;
 \i src/indexer/migrations/022_ordinary_registrations.sql
 \i src/indexer/migrations/023_ordinary_primary_credits.sql
 \i src/indexer/migrations/024_ordinary_nft_history.sql
+\i src/indexer/migrations/025_ordinary_registration_ranges.sql
 COMMIT;
 
 -- Verify setup

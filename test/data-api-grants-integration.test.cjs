@@ -106,7 +106,7 @@ test('Data API migrations work without implicit table or sequence grants (Postgr
   for (const migration of listIndexerMigrations()) query(migration.sql);
   await t.test('ordinary issuer and sale evidence has no effective Data API table privileges', () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
-      for (const table of ['ordinary_issuers', 'ordinary_settlements', 'ordinary_runner_up_observations', 'ordinary_resale_purchases', 'ordinary_registrations', 'ordinary_primary_credits', 'ordinary_nft_ranges', 'ordinary_nft_transfers']) {
+      for (const table of ['ordinary_issuers', 'ordinary_settlements', 'ordinary_runner_up_observations', 'ordinary_resale_purchases', 'ordinary_registrations', 'ordinary_registration_ranges', 'ordinary_primary_credits', 'ordinary_nft_ranges', 'ordinary_nft_transfers']) {
         assert.equal(query(`SELECT has_table_privilege('${role}', 'artsoul_private.${table}',
           'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN');`), 'f', `${role}: ${table}`);
       }

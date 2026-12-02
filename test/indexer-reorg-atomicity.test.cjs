@@ -72,7 +72,7 @@ test('rewind events, cursor, hashes and media revision atomically (isolated Post
   t.afterEach(child => { if (child.passed !== true || child.signal.aborted) childrenPassed = false; });
   const command = (name, args) => execFileSync(executable(name), args, {
     cwd: directory, encoding: 'utf8', windowsHide: true,
-    timeout: name === 'pg_ctl' && args.includes('stop') ? 185000 : 30000,
+    timeout: name === 'pg_ctl' && args.includes('stop') ? 185000 : name === 'initdb' ? 120000 : 30000,
     // A Windows server child can retain inherited pipe handles after pg_ctl
     // exits. Server startup output is already captured by its explicit log.
     stdio: name === 'pg_ctl' && args.includes('start') ? 'ignore' : ['ignore', 'pipe', 'pipe'], env: {
@@ -125,6 +125,17 @@ test('rewind events, cursor, hashes and media revision atomically (isolated Post
   const migrations = [...read('src/indexer/setup-database.sql').matchAll(/^\\i (.+)$/gm)].map(match => match[1].trim());
   for (const migration of migrations) await pool.query(read(migration));
   async function checkHistory() {
+    await t.test('ordinary registration ranges resume independently of mints and serialize overlapping intake', async () => {
+      const { checkRegistrationRangeIntake } = await import('./helpers/ordinary-registration-postgres.mjs');
+      await checkRegistrationRangeIntake(pool);
+    });
+    if (process.env.ARTSOUL_TEST_LIVE_ORDINARY_REGISTRATION === '1') {
+      await t.test('retain the finalized testnet registration and the next empty range on loopback', async drill => {
+        const { checkPublicRegistrationRanges } = await import('./helpers/ordinary-registration-postgres.mjs');
+        evidence.publicRegistrationRanges = await checkPublicRegistrationRanges(pool);
+        drill.diagnostic(JSON.stringify(evidence.publicRegistrationRanges));
+      });
+    }
     await t.test('ordinary history resumes across mint, ownership transfer and empty blocks, and rolls back inconsistent ranges', async () => {
       const { checkOrdinaryHistory } = await import('./helpers/ordinary-settlement-postgres.mjs');
       await checkOrdinaryHistory(pool);

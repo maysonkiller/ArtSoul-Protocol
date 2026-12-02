@@ -94,6 +94,23 @@ Open the loopback address printed by the second command. Review the payer, Base 
 
 ## Private indexer replay of the signed registration
 
+On December 2 the [registration range reader](../../scripts/read-ordinary-registration-range.mjs) discovered work 1 at block 63,521,080, log index 2, using the reviewed pair and the block interval as its only inputs. Base and PublicNode agreed that the Core's work count increased from zero to one and returned the signed registration receipt and its metadata. The next block, 63,521,081, linked to the previous endpoint, ended at `0xa86ebb82905dc69c5bcdb634d0d53eeecb93456fb8b58b7956e2423203c1835f` and retained one work. These two finalized blocks precede the private NFT checkpoint at the first mint.
+
+Set `ARTSOUL_ORDINARY_RPC_URL` and `ARTSOUL_ORDINARY_RPC_CHECK_URL` to independent archive endpoints. Each read covers up to 1,000 blocks and 100 registrations. Pass the previous endpoint hash when continuing. The command returns coordinates for the existing receipt intake and uses no database.
+
+```sh
+node scripts/read-ordinary-registration-range.mjs docs/testnet/ordinary-auction-1-settlement.json 63521080 63521080
+node scripts/read-ordinary-registration-range.mjs docs/testnet/ordinary-auction-1-settlement.json 63521081 63521081 0xaa095aa18eed6d600b5aaf47754a098cb2d4c953bcad27d1d81e43186b1c1e34
+```
+
+The [private history worker](../../scripts/sync-ordinary-history.mjs) can resume registration intake from the zero-work predecessor. Install indexer migrations 018, 022 and 025 in the selected private store and set `ARTSOUL_ORDINARY_DATABASE_URL` there. The final `--registrations` flag selects the independent registration checkpoint. Use the same origin and predecessor on every restart. `--preview-next` verifies one range in read-only mode. `--once` stores its receipts and checkpoint together. `--follow` continues from the committed endpoint. `ARTSOUL_ORDINARY_RANGE_BLOCKS` limits each range to 1–1,000 blocks.
+
+```sh
+node scripts/sync-ordinary-history.mjs docs/testnet/ordinary-auction-1-settlement.json 63521080 0x1a6b9b7be2c2a0b6df9291e1b5b5391b8329231904661ff9a3dcd230ff2bc418 --preview-next --registrations
+```
+
+In the December 2 PostgreSQL 18.4 drill, Base and PublicNode reported a common finalized height of 66,430,805. The worker committed the registration block and the next empty block in a fresh loopback database. SQL readback found one registration for work 1, log index 2 and 281 URI bytes. The local concurrency fixture also verified retry after receipt-only intake, two simultaneous commits, rejection of a partial overlap, rollback after a conflicting receipt and resumption through a fresh database connection. The test stopped the disposable cluster. Hosted registration persistence and continuous operation remain open.
+
 The [registration intake](../../scripts/read-ordinary-receipt.mjs) read the signed work 1 receipt at block 63,521,080, log index 2, from Base and PublicNode. Each provider confirmed inclusion at its transaction position, the two bound runtimes, the registration event and its creator and metadata in the Core at that block.
 
 Using a disposable PostgreSQL 18.4 database on loopback, the ordinary read call left the registration table empty. Running the same command with `--persist` inserted one row. A second independent read and replay returned `inserted: false` and left exactly one row. Its 281 metadata URI bytes matched the original registration fixture. The database was stopped and its data directory removed. In a separate fixture, two issuers with the same numeric artwork ID retained separate rows and the prototype catalog cursor stayed unchanged. Hosted intake and public rendering remain open.
