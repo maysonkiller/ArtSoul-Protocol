@@ -436,6 +436,8 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
             const isClassic = theme === 'classic';
             const artworkId = window.ArtSoulArtworkUrl.currentArtworkId();
+            const requestedIssuer = window.ArtSoulArtworkUrl.currentArtworkIssuer();
+            const issuerView = Boolean(requestedIssuer || artwork?.core_address || artwork?.nft_address);
             // Set by the publish flow when it navigates here. The only thing
             // being waited for then is the indexer, which the branded mark names.
             const justPublished = (() => {
@@ -498,7 +500,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             // pure predicate gates BOTH action visibility and every
             // click/submit handler.
             function isArtworkWriteChainSupported() {
-                return getArtworkWriteChainId() === 84532;
+                return getArtworkWriteChainId() === 84532 && !artwork?.core_address && !artwork?.nft_address;
             }
 
             function ensureArtworkWriteEnabled() {
@@ -554,7 +556,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             }
 
             async function loadPendingWithdrawal() {
-                if (!walletRenderState.settled || !connectedWalletAddress || releasedDepositCreditWei() === 0n) {
+                if (issuerView || !walletRenderState.settled || !connectedWalletAddress || releasedDepositCreditWei() === 0n) {
                     setWithdrawalState(current => current.status === 'success'
                         ? current
                         : { status: 'idle', amount: '0', message: '' });
@@ -664,7 +666,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             useEffect(() => () => reauctionValuationControllerRef.current?.abort(), []);
 
             useEffect(() => {
-                if (!artwork || !walletRenderState.settled || auctionCreationCheckRef.current.autoOpened) return;
+                if (issuerView || !artwork || !walletRenderState.settled || auctionCreationCheckRef.current.autoOpened) return;
                 if (new URLSearchParams(window.location.search).get('action') !== 'create-auction') return;
                 auctionCreationCheckRef.current.autoOpened = true;
                 void openNewAuctionModal();
@@ -696,7 +698,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             }, []);
 
             useEffect(() => {
-                if (!artwork || !cardActionsReady || cardActionOpenedRef.current) return;
+                if (issuerView || !artwork || !cardActionsReady || cardActionOpenedRef.current) return;
                 const action = new URLSearchParams(window.location.search).get('action');
                 if (!['report', 'donate'].includes(action)) return;
                 if (action === 'donate' && !walletRenderState.settled) return;
@@ -1267,7 +1269,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             // Live polling hits the light cursor endpoint (new bids only), not the
             // full projection — the projection is only fetched on page load.
             async function refreshLiveBidActivity() {
-                if (!isV41CompositeId || bidPollInFlightRef.current) return;
+                if (issuerView || !isV41CompositeId || bidPollInFlightRef.current) return;
 
                 const auctionActionId = getAuctionActionId();
                 if (!auctionActionId) return;
@@ -1454,7 +1456,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 const tokenId = artworkData?.token_id || artworkData?.tokenId;
                 if (!tokenId) return '';
 
-                const nftAddress = historyNetwork && window.ARTSOUL_CONTRACTS?.[historyNetwork.key]?.nft;
+                const nftAddress = historyNetwork && (artworkData.nft_address || window.ARTSOUL_CONTRACTS?.[historyNetwork.key]?.nft);
                 if (!/^0x[a-fA-F0-9]{40}$/.test(nftAddress || '') || /^0x0{40}$/i.test(nftAddress)) return '';
 
                 return `${historyNetwork.explorer}/token/${encodeURIComponent(nftAddress)}?a=${encodeURIComponent(tokenId)}`;
@@ -1816,6 +1818,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             }
 
             useEffect(() => {
+                if (issuerView) return;
                 let stopReceiptRefresh = () => {};
                 let receiptTarget = null;
                 const refresh = () => {
@@ -1867,7 +1870,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     stopReceiptRefresh();
                     artworkLoadSequenceRef.current++;
                 };
-            }, [artworkId]);
+            }, [artworkId, issuerView]);
 
             useEffect(() => {
                 if (!artwork?.pending_auction_sync) return;
@@ -1881,7 +1884,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 const isCurrent = () => sequence === artworkLoadSequenceRef.current;
                 const hasIssuer = row => row && (Object.hasOwn(row, 'core_address') || Object.hasOwn(row, 'nft_address'));
                 // Legacy URLs identify only a chain and artwork number. A known issuer needs its own read.
-                const earlyProvenance = isV41CompositeId && !hasIssuer(artworkSnapshotRef.current)
+                const earlyProvenance = isV41CompositeId && !requestedIssuer && !hasIssuer(artworkSnapshotRef.current)
                     ? Promise.resolve().then(() => window.ArtSoulDB.getArtworkProvenance?.({
                         chain_id: v41CompositeId.chainId,
                         artwork_id: v41CompositeId.artworkId
@@ -1890,7 +1893,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 try {
                     console.log('[Artwork] Loading artwork:', artworkId);
                     // Load from Supabase
-                    const data = await window.ArtSoulDB.getArtwork(artworkId);
+                    const data = await window.ArtSoulDB.getArtwork(artworkId, requestedIssuer);
                     if (!isCurrent()) return false;
                     console.log('[Artwork] Loaded data:', data);
                     setError(null);
@@ -1904,7 +1907,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         ''
                     )));
                     let bidderProfilesPromise = Promise.resolve();
-                    if (isV41CompositeId) {
+                    if (isV41CompositeId && !hasIssuer(data)) {
                         // The projection itself is applied synchronously before
                         // bidder profile hydration begins. Profile names are
                         // supplementary and must not hold the artwork behind the
@@ -1990,7 +1993,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
                     const walletAddress = window.getCurrentWalletAddress?.();
                     const interactionPromise = (async () => {
-                        if (!walletAddress) return;
+                        if (!walletAddress || hasIssuer(data)) return;
                         try {
                             const [voteResult, discoveryResult] = await Promise.allSettled([
                                 isV41CompositeId
@@ -2048,7 +2051,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     })();
 
                     const contractPromise = (async () => {
-                        if (!window.ArtSoulContracts || !data.blockchain_id) return;
+                        if (hasIssuer(data) || !window.ArtSoulContracts || !data.blockchain_id) return;
                         try {
                             const provider = await window.web3Modal?.getWalletProvider();
                             if (!provider) return;
@@ -2114,7 +2117,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     // A failed read cannot undo a loaded, receipt-confirmed
                     // state. A successful empty/hidden response still follows
                     // the normal unavailable-artwork path below.
-                    if (error?.code === 'ARTWORK_READ_UNAVAILABLE' && loadedArtworkIdRef.current === artworkId) {
+                    if (error?.code === 'ARTWORK_READ_UNAVAILABLE' && !requestedIssuer && loadedArtworkIdRef.current === artworkId) {
                         setRefreshError('Auction data could not be refreshed. Showing the last available state.');
                         setLoading(false);
                         return false;
@@ -3140,7 +3143,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 <section key="context" className="artwork-page-panel artwork-page-context artwork-mobile-context">
                     <header className="artwork-page-header">
                         <h1 className="artwork-detail-title">{artwork.title}{window.ArtSoulArtworkCard?.officialMark?.(React.createElement, artwork, aura)}</h1>
-                        {window.ArtSoulArtworkCard?.ReactSavedControl && React.createElement(window.ArtSoulArtworkCard.ReactSavedControl, { artwork, detail: true })}
+                        {!issuerView && window.ArtSoulArtworkCard?.ReactSavedControl && React.createElement(window.ArtSoulArtworkCard.ReactSavedControl, { artwork, detail: true })}
                     </header>
                     <div className="artwork-page-description">
                         <h2>Description</h2>
@@ -4206,15 +4209,16 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         <div className="artwork-page-layout">
                             <div className="artwork-page-left">
                                 {mediaPanel}
-                                {!twoColumns && [contextPanel, ownershipPanel, auctionPanel]}
-                                {communityPanel}
+                                {!twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
+                                {!issuerView && communityPanel}
                                 {provenancePanel}
                             </div>
                             <aside className="artwork-page-right">
-                                {twoColumns && [contextPanel, ownershipPanel, auctionPanel]}
+                                {twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
+                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a></p>}
                                 {guidancePanel}
                                 {detailsPanel}
-                                {legacyPanel}
+                                {!issuerView && legacyPanel}
                             </aside>
                         </div>
                     </main>

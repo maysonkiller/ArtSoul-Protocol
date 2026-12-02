@@ -42,7 +42,7 @@ export function pickHomeShowcaseSlides(slots, {
         if (typeof image !== 'string' || !isValidStorageUrl(image)) continue;
 
         let href;
-        try { href = artworkPath(id); } catch { continue; }
+        try { href = artworkPath(id, artwork); } catch { continue; }
         if (typeof href !== 'string' || !/^\/artwork(?:\/|\?)/.test(href)) continue;
 
         seen.add(id.toLowerCase());

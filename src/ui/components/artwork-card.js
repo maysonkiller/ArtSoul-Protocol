@@ -635,7 +635,7 @@
                 : '');
         const id = canonical || artwork.id || '';
         if (!id) return '';
-        return window.ArtSoulArtworkUrl.artworkPath(id);
+        return window.ArtSoulArtworkUrl.artworkPath(id, artwork);
     }
 
     function cardActionItems(artwork = {}, config = {}) {
@@ -648,11 +648,12 @@
         const registeredId = String(artwork.blockchain_id ?? artwork.artwork_id ?? id?.[2] ?? '');
         const registered = /^\d{1,78}$/.test(registeredId);
         const creator = normalize(artwork.creator_id || artwork.creator);
-        if (registered && chain === 84532 && /^0x[0-9a-f]{40}$/.test(creator) && creator !== ZERO_ADDRESS &&
+        const qualified = Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address');
+        if (!qualified && registered && chain === 84532 && /^0x[0-9a-f]{40}$/.test(creator) && creator !== ZERO_ADDRESS &&
             config.donations?.enabled === true && config.donations.chainId === 84532) {
             items.push({ label: 'Donate', href: actionHref('donate') });
         }
-        if (registered && [84532, 11155111].includes(chain) && config.reportingEnabled === true) {
+        if (!qualified && registered && [84532, 11155111].includes(chain) && config.reportingEnabled === true) {
             items.push({ label: 'Report', href: actionHref('report') });
         }
         // v41_artworks retains the ArtworkRegistered transaction, including
@@ -762,6 +763,7 @@
     }
 
     function createSavedControl(artwork = {}, { detail = false } = {}) {
+        if (Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address')) return null;
         const id = String(artwork.artwork_id || artwork.artworkId || artwork.blockchain_id || '');
         const chain = Number(artwork.chain_id || artwork.chainId);
         if (!/^[1-9][0-9]{0,77}$/.test(id) || !Number.isSafeInteger(chain)) return null;

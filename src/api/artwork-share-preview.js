@@ -45,6 +45,11 @@ export function createArtworkPreviewHandler(readPublicArtwork = publicArtworks) 
             return res.status(405).end();
         }
         const id = typeof req.query?.id === 'string' ? req.query.id : '';
+        // Qualified pilot records have their own issuer. The existing public
+        // crawler preview only knows how to render the original catalog.
+        if (Object.hasOwn(req.query || {}, 'core_address') || Object.hasOwn(req.query || {}, 'nft_address')) {
+            return res.status(404).end();
+        }
         if (!/^(?:v41:(?:84532|11155111):)?[1-9]\d{0,77}$/.test(id)) return res.status(404).end();
         let status = 500, body;
         // Always use the guest projection. A caller's staff cookie or action

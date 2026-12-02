@@ -389,18 +389,22 @@ class ArtSoulContracts {
         return ethers.parseEther(value.toString());
     }
 
-    async waitForEvent(receipt, eventName) {
+    async waitForEvent(receipt, eventName, core = this.coreContract) {
+        const address = (await core.getAddress()).toLowerCase();
+        let matched = null;
         for (const log of receipt.logs) {
+            if (log.address?.toLowerCase() !== address) continue;
             try {
-                const parsed = this.coreContract.interface.parseLog(log);
+                const parsed = core.interface.parseLog(log);
                 if (parsed?.name === eventName) {
-                    return parsed;
+                    if (matched) return null;
+                    matched = parsed;
                 }
             } catch {
-                // Ignore logs from other contracts.
+                // Other events from this Core can have a different ABI.
             }
         }
-        return null;
+        return matched;
     }
 
     normalizeDuration(duration) {
@@ -513,7 +517,7 @@ class ArtSoulContracts {
             console.warn('Register submission persistence failed:', error);
         }
         const receipt = await tx.wait();
-        const event = await this.waitForEvent(receipt, 'ArtworkRegistered');
+        const event = await this.waitForEvent(receipt, 'ArtworkRegistered', core);
         const artworkId = event?.args?.artworkId?.toString() || null;
         return { artworkId, txHash: tx.hash };
     }

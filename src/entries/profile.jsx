@@ -649,6 +649,7 @@ const { useState, useEffect, useRef } = React;
             }
 
             function canCreateNewAuction(artwork = {}, walletAddress = '') {
+                if (Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address')) return false;
                 return isBaseSepoliaArtwork(artwork) &&
                     Boolean(normalizeAddress(walletAddress)) &&
                     normalizeAddress(artwork.creator_id || artwork.creator) === normalizeAddress(walletAddress) &&
@@ -657,6 +658,7 @@ const { useState, useEffect, useRef } = React;
             }
 
             function canListForResale(artwork = {}, walletAddress = '') {
+                if (Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address')) return false;
                 return isBaseSepoliaArtwork(artwork) &&
                     Boolean(normalizeAddress(walletAddress)) &&
                     isMintedArtwork(artwork) &&

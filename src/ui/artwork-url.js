@@ -19,11 +19,18 @@
     const SHORT_PATH_PATTERN = /^\/artwork\/([^/?#]+)\/?$/;
 
     /** Public path for an artwork, short where that is unambiguous. */
-    function artworkPath(rawId) {
+    function artworkPath(rawId, artwork) {
         const id = String(rawId == null ? '' : rawId).trim();
         if (!id) return '';
 
         const composite = id.match(COMPOSITE_PATTERN);
+        if (artwork && (Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address'))) {
+            const addresses = [artwork.core_address, artwork.nft_address];
+            if (!composite || composite[1] !== '84532' || !/^[1-9]\d*$/.test(composite[2]) || BigInt(composite[2]) >= 2n ** 256n ||
+                addresses.some(value => typeof value !== 'string' || !/^0x[0-9a-f]{40}$/i.test(value) || /^0x0{40}$/i.test(value))) return '';
+            const [core, nft] = addresses.map(value => value.toLowerCase());
+            return core === nft ? '' : `/artwork/${composite[2]}?core_address=${core}&nft_address=${nft}`;
+        }
         if (composite && Number(composite[1]) === CANONICAL_ARTWORK_CHAIN_ID) {
             return '/artwork/' + composite[2];
         }
@@ -63,11 +70,18 @@
         return expandArtworkId(search.get('id'));
     }
 
+    function currentArtworkIssuer(location = window.location) {
+        const search = new URLSearchParams(location?.search || '');
+        if (!search.has('core_address') && !search.has('nft_address')) return null;
+        const single = key => search.getAll(key).length === 1 ? search.get(key) : null;
+        return { core_address: single('core_address'), nft_address: single('nft_address') };
+    }
+
     function updateArtworkIndexing(publiclyVisible = true) {
         const socialUrl = document.getElementById('og-url');
         if (!socialUrl) return;
         const id = currentArtworkId();
-        const indexable = publiclyVisible && /^v41:(?:84532|11155111):[1-9]\d{0,77}$/.test(id);
+        const indexable = publiclyVisible && !currentArtworkIssuer() && /^v41:(?:84532|11155111):[1-9]\d{0,77}$/.test(id);
         let link = document.querySelector('link[rel="canonical"]');
         let robots = document.querySelector('meta[data-artwork-robots]');
         if (!indexable) {
@@ -92,7 +106,7 @@
         socialUrl.content = link.href;
     }
 
-    const api = { artworkPath, expandArtworkId, currentArtworkId, updateArtworkIndexing, CANONICAL_ARTWORK_CHAIN_ID };
+    const api = { artworkPath, expandArtworkId, currentArtworkId, currentArtworkIssuer, updateArtworkIndexing, CANONICAL_ARTWORK_CHAIN_ID };
 
     if (typeof window !== 'undefined') window.ArtSoulArtworkUrl = api;
     if (typeof document !== 'undefined' && document.currentScript?.hasAttribute('data-artwork-indexing')) {

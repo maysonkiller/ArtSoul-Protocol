@@ -50,7 +50,7 @@ function page({ getArtwork, getLiveAuctionActivity, getProfile, getArtworkProven
   const state = { bidActivity: [], newAuctionPrice: '', resolvedProfileAddresses: new Set(), provenanceState: {} };
   const writes = [];
   const context = vm.createContext({
-    console: quiet, ZERO_ADDRESS, WEI_PER_ETH: 10n ** 18n,
+    console: quiet, ZERO_ADDRESS, WEI_PER_ETH: 10n ** 18n, requestedIssuer: null, issuerView: false,
     artworkId: 'v41:84532:28', isV41CompositeId: true, v41CompositeId: {chainId: 84532, artworkId: '28'},
     artwork: projection(), auction: null,
     artworkLoadSequenceRef: { current: 0 }, liveAuctionIdentityRef: { current: '' }, loadedArtworkIdRef: { current: null },
@@ -133,7 +133,7 @@ function mountReceiptRefresh(api) {
   api.useEffect = effect => { cleanup = effect(); };
   const marker = source.indexOf('let stopReceiptRefresh = () => {};');
   const start = source.lastIndexOf('useEffect(() => {', marker);
-  const dependencies = '}, [artworkId]);';
+  const dependencies = '}, [artworkId, issuerView]);';
   const end = source.indexOf(dependencies, marker) + dependencies.length;
   assert.ok(start >= 0 && end > start, 'mount the shipped receipt listener effect');
   vm.runInContext(source.slice(start, end), api);

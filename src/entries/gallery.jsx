@@ -648,7 +648,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                                     return (
                                     <div
                                         key={artwork.id}
-                                        onClick={() => window.location.href = window.ArtSoulArtworkUrl.artworkPath(artwork.id)}
+                                        onClick={() => window.location.href = window.ArtSoulArtworkUrl.artworkPath(artwork.id, artwork)}
                                         className="rounded-xl overflow-hidden cursor-pointer transition-all hover:scale-105 flex flex-col h-full"
                                         style={{
                                             background: isClassic ? 'rgba(232, 227, 213, 0.03)' : 'rgba(var(--c-accent-rgb), 0.05)',

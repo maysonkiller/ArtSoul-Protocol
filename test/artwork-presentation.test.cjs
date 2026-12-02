@@ -229,8 +229,9 @@ test('the artwork distinguishes a missing saved estimate from unavailable metada
 
 test('the layout reuses each keyed panel and keeps a single support/media/action implementation', () => {
     const layout = source.slice(source.indexOf('<div className="artwork-page-layout">'), source.indexOf('</main>', source.indexOf('<div className="artwork-page-layout">')));
-    assert.match(layout, /\{mediaPanel\}\s*\{!twoColumns && \[contextPanel, ownershipPanel, auctionPanel\]\}\s*\{communityPanel\}\s*\{provenancePanel\}/);
-    assert.match(layout, /artwork-page-right">\s*\{twoColumns && \[contextPanel, ownershipPanel, auctionPanel\]\}\s*\{guidancePanel\}\s*\{detailsPanel\}/);
+    assert.match(layout, /\{mediaPanel\}\s*\{!twoColumns && \[contextPanel, ownershipPanel, !issuerView && auctionPanel\]\}\s*\{!issuerView && communityPanel\}\s*\{provenancePanel\}/);
+    assert.match(layout, /artwork-page-right">\s*\{twoColumns && \[contextPanel, ownershipPanel, !issuerView && auctionPanel\]\}/);
+    assert.match(layout, /\{guidancePanel\}\s*\{detailsPanel\}/);
     assert.doesNotMatch(source, /\{isClassic && detailsPanel\}|\? \[ownershipPanel, provenancePanel, auctionPanel\]/);
     assert.equal((source.match(/<MediaViewer\b/g) || []).length, 1);
     assert.equal((source.match(/<ArtistSupport\b/g) || []).length, 1);

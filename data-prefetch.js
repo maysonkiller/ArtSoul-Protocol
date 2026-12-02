@@ -121,6 +121,10 @@
             start('/api/public/artworks?creator=' + wallet + '&limit=24');
         }
     } else if (path === '/artwork' || path.indexOf('/artwork/') === 0) {
+        // A qualified detail read needs its issuer. Let the artwork client
+        // validate both addresses before it starts a request.
+        var artworkQuery = new URLSearchParams(window.location.search);
+        if (artworkQuery.has('core_address') || artworkQuery.has('nft_address')) return;
         var id = artworkId(path);
         // Short public URLs name Base Sepolia artworks; the consumer requests
         // the composite id. Both sides must use the same request key.
