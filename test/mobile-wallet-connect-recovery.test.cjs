@@ -432,7 +432,17 @@ test('contract transactions foreground the wallet on the mobile core path', () =
 });
 
 test('legacy Ethereum Sepolia artwork writes are blocked without a switch prompt', () => {
-    assert.match(artwork, /On-chain actions require Base Sepolia\. This artwork record is readable, but write actions are disabled for it\./);
+    const guards = artwork.slice(artwork.indexOf('function isArtworkWriteChainSupported()'),
+        artwork.indexOf('// Submit-time authorization'));
+    const notices = [];
+    const allowed = require('node:vm').runInNewContext(guards + '\nensureArtworkWriteEnabled()', {
+        issuerView: false, getArtworkWriteChainId: () => 11155111,
+        window: { ArtSoulContracts: { isConfiguredPrototype: () => true } },
+        alert: text => notices.push(text)
+    });
+    assert.equal(allowed, false);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /Base Sepolia/);
     assert.doesNotMatch(artwork, /Switch to \$\{networkNames\[artworkNetwork\]/);
     assert.doesNotMatch(artwork, /'sepolia': 11155111,\s*'baseSepolia': 84532/);
 });
