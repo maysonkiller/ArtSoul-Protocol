@@ -93,9 +93,14 @@ async function checkGalleryJourney(base, request, read) {
     const detailPage = await read(detailUrl.pathname + detailUrl.search, 'text');
     assert.ok(detailPage.includes('data-artwork-static-skeleton'), 'The qualified link does not open the artwork page');
     const detail = await db.getArtwork(urls.currentArtworkId(detailUrl), issuer);
-    const keys = ['id', 'artwork_id', 'creator', 'transaction_hash', 'block_number', 'registration_log_index', 'token_id', 'mint_transaction_hash'];
-    assert.ok(detail?.source === 'ordinary_artwork_receipts' && detail.moderation_hidden !== true &&
-        row.moderation_hidden !== true && keys.every(key => Object.hasOwn(row, key) && detail[key] === row[key]),
+    const keys = ['id', 'artwork_id', 'creator', 'transaction_hash', 'block_number', 'registration_log_index'];
+    const full = detail?.source === 'v41_projection';
+    const sameMint = row.token_id ? row.token_id === detail?.token_id && row.mint_transaction_hash === detail?.mint_transaction_hash :
+        row.token_id === null && row.mint_transaction_hash === null && ((!detail?.token_id && !detail?.mint_transaction_hash) ||
+        (full && detail.minted === true && detail.ownership_status === 'verified' && /^[1-9]\d*$/.test(detail.token_id) &&
+            /^0x[0-9a-f]{64}$/.test(detail.mint_transaction_hash) && !/^0x0+$/.test(detail.mint_transaction_hash)));
+    assert.ok((full || detail?.source === 'ordinary_artwork_receipts') && detail.moderation_hidden !== true &&
+        row.moderation_hidden !== true && sameMint && keys.every(key => Object.hasOwn(row, key) && detail[key] === row[key]),
         'Opening the gallery registration does not resolve the same visible receipt');
 }
 

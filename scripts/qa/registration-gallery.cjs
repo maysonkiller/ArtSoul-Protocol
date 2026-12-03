@@ -51,9 +51,13 @@ async function main() {
         if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
         if (pathname.startsWith('/api/')) {
           if (pathname === '/api/public/artworks' && !query.view && !query.core_address) {
+            const full = rows.find(row => row.artwork_id === '10');
+            const media = {file_url:'https://bexigvqrunomwtjsxlej.supabase.co/storage/v1/object/public/artworks/legacy.png', media_type:'image'};
             return route.fulfill({ json: { success: true, receipt_catalog: issuer, data: [{ id:'v41:84532:1', chain_id:84532,
               artwork_id:'1', title:'Earlier catalog work', creator:reg.creator, source:'v41_projection', status:'registered',
-              file_url:'https://bexigvqrunomwtjsxlej.supabase.co/storage/v1/object/public/artworks/legacy.png', media_type:'image' }] } });
+              ...media }, {id:'v41:84532:10', chain_id:84532, artwork_id:'10', title:'Registered gallery work',
+              creator:full.creator, transaction_hash:full.transaction_hash, registration_log_index:full.log_index, block_number:full.block_number,
+              source:'v41_projection', status:'registered', ...media}] } });
           }
           if (pathname === '/api/public/artworks' || pathname === '/api/public/artwork-provenance') {
             const handler = pathname.endsWith('/artworks') ? artworks : provenance;
@@ -75,10 +79,14 @@ async function main() {
         console.error((await page.locator('#app').innerText()).slice(0,2000));
         throw error;
       });
-      assert.equal(await section.getByRole('link').count(), 6);
+      assert.equal(await section.getByRole('link').count(), 5);
+      const richCard = page.locator('.gallery-results-grid a[href="/artwork/10?core_address=' + issuer.core_address + '&nft_address=' + issuer.nft_address + '"]').first();
+      await richCard.waitFor();
+      assert.equal(await section.getByRole('link', {name:'Artwork #10 Registration recorded', exact:true}).count(), 0);
       await section.getByRole('button', { name:'Older registrations' }).click();
       const work = section.getByRole('link', { name:'Artwork #1 Registration recorded', exact:true });
       await work.waitFor();
+      await richCard.waitFor();
       const expected = `/artwork/1?core_address=${issuer.core_address}&nft_address=${issuer.nft_address}`;
       assert.equal(await work.getAttribute('href'), expected);
       assert.equal(await page.locator('a[href="/artwork/1"]').count() > 0, true, 'the previous catalog retains its distinct route');

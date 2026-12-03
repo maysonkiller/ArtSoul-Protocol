@@ -1,14 +1,43 @@
 import { supabaseRest } from './backend.js';
-import { readNftOwnershipConfig } from './nft-ownership.js';
+import { readNftOwnershipBoundary, readNftOwnershipConfig } from './nft-ownership.js';
 
 // The live catalog keeps its normal ownership reader. The optional receipt
 // view serves only the separately reviewed Base Sepolia issuer during cutover.
 export const receiptIssuer = Object.freeze({ chain: 84532, core: '0xc4b756b6e3714e4bab6e7dd4965400f390403cd2',
   nft: '0x810dd5459c9cc5d82f13f8d52545a654ec0bbe4c' });
-export function useOrdinaryReceipts({ chain, core, nft }) {
-  if (chain !== receiptIssuer.chain || core !== receiptIssuer.core || nft !== receiptIssuer.nft) return false;
+export async function ordinaryReceiptRoute(lookup) {
+  const { chain, core, nft } = lookup;
+  if (chain !== receiptIssuer.chain || core !== receiptIssuer.core || nft !== receiptIssuer.nft) return null;
   const active = readNftOwnershipConfig();
-  return active?.coreAddress !== core || active?.nftAddress !== nft;
+  if (active?.coreAddress !== core || active?.nftAddress !== nft) return { partial: true, work: await readOrdinaryReceipts(lookup) };
+  let boundary;
+  try { boundary = await readNftOwnershipBoundary(); }
+  catch (error) {
+    const work = await readOrdinaryReceipts(lookup);
+    if (!work) throw error;
+    return { partial: true, work };
+  }
+  if (boundary?.config.coreAddress !== core || boundary.config.nftAddress !== nft) throw unavailable();
+  const work = await readOrdinaryReceipts(lookup);
+  return { boundary, work, partial: Boolean(work && Number(boundary.confirmed_through) < (work.sale_block ?? work.block_number)) };
+}
+
+// Both sources must describe the same signed registration and, when present,
+// settlement. An explicitly incomplete history can still show the receipt.
+export function historyCoversOrdinaryReceipt(work, history) {
+  if (!history?.lifecycle_available) return false;
+  const registration = history.lifecycle[0];
+  if (registration.transaction_hash !== work.transaction_hash || registration.block_number !== work.block_number ||
+      registration.log_index !== work.log_index || registration.event_data.creator?.toLowerCase() !== work.creator) throw unavailable();
+  const proof = history.rows[0];
+  const sale = history.lifecycle.find(event => event.event_name === 'SettlementCompleted');
+  if (!work.token_id) return !history.artworks[0].minted || Boolean(proof.verified && sale);
+  if (!proof.verified || !sale) return false;
+  if (sale.transaction_hash !== work.sale_hash || sale.block_number !== work.sale_block || sale.log_index !== work.sale_log ||
+      String(sale.event_data.auctionId) !== work.auction_id || String(sale.event_data.tokenId) !== work.token_id ||
+      String(sale.event_data.finalPrice) !== work.price_wei || sale.event_data.winner?.toLowerCase() !== work.first_collector ||
+      proof.token_id !== work.token_id || proof.first_collector_address !== work.first_collector) throw unavailable();
+  return true;
 }
 
 const wallet = value => typeof value === 'string' && /^0x[0-9a-f]{40}$/.test(value) && !/^0x0+$/.test(value);

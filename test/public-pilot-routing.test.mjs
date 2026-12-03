@@ -122,6 +122,20 @@ test('the normal gallery opens a visible signed registration alongside an older 
     assert.deepEqual(report.results.filter(result => !result.passed).map(result => result.surface), ['browser', 'provenance']);
 });
 
+test('discovery follows a registration after its qualified detail gains ownership and mint evidence', async () => {
+    const fixtures = discoveryFixtures();
+    const card = fixtures.details[2].data[0];
+    Object.assign(card, {source:'v41_projection', minted:false, token_id:''});
+    delete card.mint_transaction_hash;
+    assert.equal((await check(fixtures, true)).matched, true);
+    Object.assign(card, {minted:true, ownership_status:'verified', token_id:mint.tokenId, mint_transaction_hash:record.transactionHash});
+    assert.equal((await check(fixtures, true)).matched, true);
+    Object.assign(fixtures.page.data[0], {token_id:mint.tokenId, mint_transaction_hash:record.transactionHash});
+    assert.equal((await check(fixtures, true)).matched, true);
+    card.mint_transaction_hash = registration.transactionHash;
+    assert.equal((await check(fixtures, true)).matched, false);
+});
+
 test('stale code, missing catalog advertisement, wrong issuer and hidden or changed receipts fail discovery', async t => {
     const cases = {
         'old gallery build': f => { f['/assets/gallery-current.js'] = 'prototypeOnly()'; },

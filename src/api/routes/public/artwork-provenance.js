@@ -1,6 +1,6 @@
 import { allowMethods, sendError, supabaseRest, validateArtworkId } from '../../backend.js';
 import { getModerationAccess } from '../../moderation-access.js';
-import { useOrdinaryReceipts, readOrdinaryReceipts } from '../../ordinary-artwork-receipts.js';
+import { ordinaryReceiptRoute, historyCoversOrdinaryReceipt, readOrdinaryReceipts } from '../../ordinary-artwork-receipts.js';
 import { readNftOwnershipBoundary, readNftHistory, recheckNftOwnership, readWithNftOwnershipRetry } from '../../nft-ownership.js';
 
 const PUBLIC_CHAIN_IDS = new Set([84532, 11155111]);
@@ -215,6 +215,18 @@ async function historyPage(path) {
   return { rows, more: next.length > 0 };
 }
 
+function receiptTimelineResponse(work) {
+  if (!work) return { statusCode: 404, body: { error: 'ARTWORK_NOT_FOUND' } };
+  const settlements = work.token_id ? [{ auction_id: work.auction_id, token_id: work.token_id, winner: work.first_collector,
+    final_price: work.price_wei, settlement_status: 'completed', transaction_hash: work.sale_hash,
+    block_number: work.sale_block, log_index: work.sale_log, indexed_at: work.mint_time }] : [];
+  return { statusCode: 200, body: { success: true, source: 'ordinary_artwork_receipts', chain_id: work.chain_id,
+    artwork_id: work.artwork_id, core_address: work.core_address, nft_address: work.nft_address,
+    roles: { creator_address: work.creator, first_collector_address: work.first_collector, current_owner_address: null },
+    events: buildTimeline({ artwork: work, settlements, auctions: [], endings: [], resaleHistory: [], listingEvents: [] }),
+    complete: false, truncated_sources: ['lifecycle', 'transfers'] } };
+}
+
 export default async function handler(req, res) {
   // Visibility may change at any time. Never reuse a previous public response.
   res.setHeader('Cache-Control', 'private, no-store');
@@ -235,21 +247,11 @@ export default async function handler(req, res) {
     }
 
     const lookup = { chain: chainId, artworkId, core, nft };
-    if (scoped && process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED === 'true' && useOrdinaryReceipts(lookup)) {
-      const work = await readOrdinaryReceipts(lookup);
-      if (!work) return { statusCode: 404, body: { error: 'ARTWORK_NOT_FOUND' } };
-      const settlements = work.token_id ? [{ auction_id: work.auction_id, token_id: work.token_id, winner: work.first_collector,
-        final_price: work.price_wei, settlement_status: 'completed', transaction_hash: work.sale_hash,
-        block_number: work.sale_block, log_index: work.sale_log, indexed_at: work.mint_time }] : [];
-      return { statusCode: 200, body: { success: true, source: 'ordinary_artwork_receipts', chain_id: chainId,
-        artwork_id: artworkId, core_address: core, nft_address: nft,
-        roles: { creator_address: work.creator, first_collector_address: work.first_collector, current_owner_address: null },
-        events: buildTimeline({ artwork: work, settlements, auctions: [], endings: [], resaleHistory: [], listingEvents: [] }),
-        complete: false, truncated_sources: ['lifecycle', 'transfers'] } };
-    }
+    const receiptRoute = scoped && process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED === 'true' ? await ordinaryReceiptRoute(lookup) : null;
+    if (receiptRoute?.partial) return receiptTimelineResponse(receiptRoute.work);
     const chainFilter = `eq.${chainId}`;
     const artworkFilter = `eq.${artworkId}`;
-    const ownershipBoundary = chainId === 84532 ? await readNftOwnershipBoundary() : null;
+    const ownershipBoundary = chainId === 84532 ? receiptRoute?.boundary ?? await readNftOwnershipBoundary() : null;
     if (scoped && (ownershipBoundary?.config.coreAddress !== core || ownershipBoundary?.config.nftAddress !== nft)) {
       return { statusCode: 404, cacheControl: 'private, no-store', body: { error: 'ARTWORK_NOT_FOUND' } };
     }
@@ -262,6 +264,7 @@ export default async function handler(req, res) {
     ]);
 
     const artwork = artworkRows[0] || null;
+    if (!hidden && !artwork && receiptRoute?.work) return receiptTimelineResponse(await readOrdinaryReceipts(lookup));
     if (!artwork || (scoped && (Number(artwork.chain_id) !== chainId || artwork.artwork_id !== artworkId))) {
       return { statusCode: 404, body: { error: 'ARTWORK_NOT_FOUND' } };
     }
@@ -272,6 +275,9 @@ export default async function handler(req, res) {
 
     const history = ownershipBoundary ? await readNftHistory(artwork, ownershipBoundary) : null;
     const proof = history?.rows[0];
+    if (receiptRoute?.work && !historyCoversOrdinaryReceipt(receiptRoute.work, history)) {
+      return receiptTimelineResponse(await readOrdinaryReceipts(lookup));
+    }
     if (history && (!history.lifecycle_available || (artwork.minted && !proof?.verified))) {
       throw Object.assign(new Error('Ownership history is temporarily unavailable. Please retry.'), { code: 'NFT_OWNERSHIP_UNAVAILABLE', statusCode: 503 });
     }
