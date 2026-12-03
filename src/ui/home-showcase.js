@@ -1,3 +1,4 @@
+import { ordinaryRelease, approvedSlide } from './pilot-catalog.js';
 // Discovery-driven Home showcase. Presentation only: it reuses the public Home
 // response, existing artwork URL/media safety helpers and current ranking.
 // Never invent a highlighted work or issue a database/network request here.
@@ -14,7 +15,8 @@ export function pickHomeShowcaseSlides(slots, {
     isValidStorageUrl,
     artworkPath,
     isHidden = () => false,
-    creatorLabel = () => ''
+    creatorLabel = () => '',
+    approve = () => true
 } = {}) {
     if (!Array.isArray(slots) ||
         typeof mediaDescriptor !== 'function' ||
@@ -45,8 +47,7 @@ export function pickHomeShowcaseSlides(slots, {
         try { href = artworkPath(id, artwork); } catch { continue; }
         if (typeof href !== 'string' || !/^\/artwork(?:\/|\?)/.test(href)) continue;
 
-        seen.add(id.toLowerCase());
-        selected.push({
+        const slide = {
             artwork,
             href,
             image,
@@ -54,7 +55,10 @@ export function pickHomeShowcaseSlides(slots, {
             creator: String(creatorLabel(artwork) || ''),
             label: String(slot?.label || 'Discovery Spotlight'),
             reason: String(slot?.reason || '')
-        });
+        };
+        if (!approve(slide)) continue;
+        seen.add(id.toLowerCase());
+        selected.push(slide);
         if (selected.length === 4) break;
     }
     return selected;
@@ -83,6 +87,7 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
         isValidStorageUrl: window.ArtSoulSecurity?.isValidStorageUrl,
         artworkPath: window.ArtSoulArtworkUrl?.artworkPath,
         isHidden: window.ArtSoulArtworkCard?.isHidden,
+        approve: ordinaryRelease() ? slide => approvedSlide(slide) : undefined,
         creatorLabel: window.ArtSoulArtworkCard?.creatorLabel
     });
 
@@ -128,7 +133,7 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
         caption.className = 'home-showcase-caption';
         const label = document.createElement('span');
         label.className = 'home-showcase-label';
-        label.textContent = item.label;
+        label.textContent = ordinaryRelease() ? 'Selected work' : item.label;
         const title = document.createElement('strong');
         title.className = 'home-showcase-title';
         title.textContent = item.title;
@@ -136,7 +141,7 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
         detail.className = 'home-showcase-creator';
         detail.textContent = item.creator ? `By ${item.creator}` : item.reason;
         const aura = window.ArtSoulArtworkAura?.(item.artwork);
-        window.ArtSoulArtworkCard?.decorateIdentity?.(title, detail, item.artwork, aura);
+        if (!ordinaryRelease()) window.ArtSoulArtworkCard?.decorateIdentity?.(title, detail, item.artwork, aura);
         caption.append(label, title, detail);
         link.append(picture, caption);
         if (aura) {

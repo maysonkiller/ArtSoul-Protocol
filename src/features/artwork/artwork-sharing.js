@@ -56,8 +56,10 @@ export function artworkShareDetails(artwork, now = Date.now()) {
     return {title, creator, url, context, draft, imageAlt:`${title} — ${creator}`};
 }
 
-export function artworkShareIntent(artwork) {
+export function artworkShareIntent(artwork, origin = ORIGIN) {
     const details = artworkShareDetails(artwork);
     if (!details) return '';
-    return `https://x.com/intent/tweet?${new URLSearchParams({text:details.draft,url:details.url})}`;
+    const target = new URL(details.url);
+    const url = new URL(target.pathname + target.search, origin).href;
+    return `https://x.com/intent/tweet?${new URLSearchParams({text:details.draft,url})}`;
 }

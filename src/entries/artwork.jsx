@@ -1,4 +1,5 @@
 import { React, createRoot, hydrateRoot } from './react-runtime.js';
+import { ordinaryRelease, earlierRecord, earlierBasePair, earlierIssuer } from '../ui/pilot-catalog.js';
 import { ArtworkPageSkeleton } from './loading-skeletons.jsx';
 import { prepareAvatar, readPreparedAvatar, decodeImage } from '../features/artwork/decoded-image.js';
 import { readAIValuation, formatAIPrice } from '../features/artwork/ai-valuation-values.js';
@@ -3177,7 +3178,9 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 </section>
             );
 
-            const shareIntent = artworkShareIntent({ ...artwork, creator_name: creatorName });
+            const shareIntent = artworkShareIntent({ ...artwork, creator_name: creatorName }, window.location.origin);
+            const shareUrl = issuerView && artwork.moderation_hidden !== true &&
+                window.ArtSoulArtworkUrl.artworkPath(artwork.id, artwork);
             const communityPanel = (
                 <section key="community" className="artwork-page-panel artwork-page-trust artwork-mobile-trust" aria-label="Community signals">
                         <div data-visit-slot="community" hidden />
@@ -4239,7 +4242,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                             </div>
                             <aside className="artwork-page-right">
                                 {twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
-                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareIntent && <> / <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
+                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareUrl && <> / <a href={shareUrl} target="_blank" rel="noopener noreferrer">Share link</a></>}{shareIntent && <> / <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
                                 {requestedIssuer && walletRenderState.settled && walletRenderState.address && <RegisteredAuction
                                     key={[artworkId, requestedIssuer.core_address, requestedIssuer.nft_address, walletRenderState.address,
                                         walletRenderState.chainId, artwork.transaction_hash].join('/')}
@@ -4261,22 +4264,55 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             );
             artworkAppRoot.dataset.artworkEntryMounted = 'true';
             window.dispatchEvent(new CustomEvent('artsoul:artwork-entry-mounted'));
-            const artworkPage = <ArtworkPage initialSkeletonVisible={initialSkeletonVisible} />;
-            if (initialSkeletonVisible) {
-                // The document already contains the exact loading tree. Hydrate
-                // it in place so iOS never has to repaint an empty application
-                // root between the static frame and React ownership. The static
-                // HTML is indented for maintenance, while JSX has no whitespace
-                // text nodes between elements; remove only those inert nodes so
-                // React can adopt the element tree instead of rejecting it.
-                const walker = document.createTreeWalker(artworkAppRoot, NodeFilter.SHOW_TEXT);
-                const whitespaceNodes = [];
-                while (walker.nextNode()) {
-                    if (!walker.currentNode.nodeValue?.trim()) whitespaceNodes.push(walker.currentNode);
-                }
-                whitespaceNodes.forEach(node => node.remove());
-                hydrateRoot(artworkAppRoot, artworkPage);
+            const issuer = window.ArtSoulArtworkUrl.currentArtworkIssuer();
+            const archive = ordinaryRelease() && (!issuer || earlierIssuer(issuer));
+            if (archive) {
+                createRoot(artworkAppRoot).render(<ArchiveArtwork />);
             } else {
-                createRoot(artworkAppRoot).render(artworkPage);
+                const artworkPage = <ArtworkPage initialSkeletonVisible={initialSkeletonVisible} />;
+                if (initialSkeletonVisible) {
+                    // The document already contains the exact loading tree. Hydrate
+                    // it in place so iOS never has to repaint an empty application
+                    // root between the static frame and React ownership. The static
+                    // HTML is indented for maintenance, while JSX has no whitespace
+                    // text nodes between elements; remove only those inert nodes so
+                    // React can adopt the element tree instead of rejecting it.
+                    const walker = document.createTreeWalker(artworkAppRoot, NodeFilter.SHOW_TEXT);
+                    const whitespaceNodes = [];
+                    while (walker.nextNode()) {
+                        if (!walker.currentNode.nodeValue?.trim()) whitespaceNodes.push(walker.currentNode);
+                    }
+                    whitespaceNodes.forEach(node => node.remove());
+                    hydrateRoot(artworkAppRoot, artworkPage);
+                } else {
+                    createRoot(artworkAppRoot).render(artworkPage);
+                }
             }
         }
+
+function ArchiveArtwork() {
+    const [row, setRow] = useState(undefined);
+    useEffect(() => {
+        let active = true;
+        const id = window.ArtSoulArtworkUrl.currentArtworkId();
+        const issuer = window.ArtSoulArtworkUrl.currentArtworkIssuer();
+        async function readArchive() {
+            if (issuer) return window.ArtSoulDB.getArtwork(id, issuer);
+            const row = await window.ArtSoulDB.getArtwork(id);
+            if (earlierRecord(row) || !id.startsWith('v41:84532:')) return row;
+            // A later chain-only row could belong to either catalog. Require the
+            // explicitly scoped historical read, including its public visibility.
+            return window.ArtSoulDB.getArtwork(id, earlierBasePair);
+        }
+        readArchive().then(result => {
+            if (active) setRow(result?.id === id && earlierRecord(result) ? result : null);
+        }).catch(() => { if (active) setRow(null); });
+        return () => { active = false; };
+    }, []);
+    return <section><h1>Earlier catalog · View only</h1>
+        {row ? <><h2>{row.title || 'Artwork #' + row.artwork_id}</h2><p>{row.description}</p>
+            <a href={(row.chain_id === 84532 ? 'https://sepolia.basescan.org' : 'https://sepolia.etherscan.io') +
+                '/tx/' + row.transaction_hash}>View registration receipt</a></> :
+            <p role="status">{row === undefined ? 'Loading record…' : 'Earlier record unavailable.'}</p>}
+        <p><a href="/gallery?archive=1">Earlier catalog</a></p></section>;
+}
