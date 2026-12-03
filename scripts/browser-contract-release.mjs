@@ -12,7 +12,8 @@ export function browserContractRelease(original, release = 'prototype') {
 
 export function buildBrowserContractRelease(original, env) {
     const release = env.ARTSOUL_BROWSER_ISSUER ?? 'prototype';
-    if (env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'local/artist-candidate') {
+    const guestBranch = ['local/artist-candidate', 'codex/local-guest-verification'].includes(env.VERCEL_GIT_COMMIT_REF);
+    if (env.VERCEL_ENV === 'preview' && guestBranch) {
         if (release !== 'ordinary' || env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED !== 'true' ||
                 env.ARTSOUL_ORDINARY_STATUS_ENABLED !== 'true') {
             throw new Error('The guest preview requires the reviewed issuer, receipt index and indexer status.');

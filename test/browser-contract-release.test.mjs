@@ -39,6 +39,7 @@ test('the hosted guest candidate requires an isolated origin and the ordinary in
     const guest = { ...env, ...branch, ARTSOUL_GUEST_SUPABASE_PROJECT_REF: ref, SUPABASE_URL: origin,
         NEXT_PUBLIC_SUPABASE_URL: origin + '/', ARTSOUL_ORDINARY_RECEIPTS_ENABLED: 'true', ARTSOUL_ORDINARY_STATUS_ENABLED: 'true' };
     assert.throws(() => buildBrowserContractRelease(original, branch));
+    assert.throws(() => buildBrowserContractRelease(original, { ...branch, VERCEL_GIT_COMMIT_REF: 'codex/local-guest-verification' }));
     for (const change of [{ ARTSOUL_BROWSER_ISSUER: 'prototype' }, { ARTSOUL_ORDINARY_RECEIPTS_ENABLED: undefined },
         { ARTSOUL_ORDINARY_STATUS_ENABLED: 'false' }, { ARTSOUL_GUEST_SUPABASE_PROJECT_REF: undefined },
         { SUPABASE_URL: 'https://other.example' }, { NEXT_PUBLIC_SUPABASE_URL: 'https://other.example' }]) {

@@ -51,7 +51,7 @@ Stopping both processes preserves all committed evidence. A subsequent start res
 
 ## Publish the worker observation to the test website
 
-The guest showcase on `local/artist-candidate` needs a dedicated database. The shared rehearsal schema serves a different release. In Vercel, assign overrides to **Preview** and select that exact branch for every setting below. Check the branch and target in the settings metadata before rebuilding.
+The guest showcase on `local/artist-candidate` and its corrected candidate on `codex/local-guest-verification` need a dedicated database. The shared rehearsal schema serves a different release. In Vercel, assign overrides to **Preview** and select the exact branch being deployed for every setting below. Check the branch and target in the settings metadata before rebuilding.
 
 - Set `ARTSOUL_BROWSER_ISSUER=ordinary`, both reviewed Base Sepolia address pins, and `ARTSOUL_ORDINARY_RECEIPTS_ENABLED=true` and `ARTSOUL_ORDINARY_STATUS_ENABLED=true`.
 - Set `ARTSOUL_GUEST_SUPABASE_PROJECT_REF` to the dedicated project's ref. Point both `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` at its API origin. The guest branch build checks these settings before emitting the browser configuration.
@@ -73,3 +73,9 @@ Schedule that command once a minute through the host's scheduler, with the same 
 ```
 
 Set `ARTSOUL_ORDINARY_STATUS_ENABLED=true` on the **test website server** and deploy that build. An unauthenticated GET to `/api/public/indexer-status?chain_id=84532&core_address=0xc4b756b6e3714e4bab6e7dd4965400f390403cd2` returns the finalized block, hash, both covered heights and the latest retained Core log. Each successful response requires two matching live observations, the latest registration and NFT ranges in the same SQL snapshot, and a fresh sample. A moved cursor, incomplete coverage or aged sample yields HTTP 503. During catch-up or a restart this is expected. Errors include no database credentials, host process details or event payloads. Removing the schedule and disabling the website flag stops publication while preserving checkpoint history. [Website and contract checks](OPEN_TESTNET_CAPABILITIES.md)
+
+### Additional receipts for the guest demonstration
+
+The optional `ARTSOUL_ORDINARY_AUCTION_RECEIPTS_ENABLED=true` setting adds the signed opening and close to the receipt timeline of the reviewed paid auction. Use it with `ARTSOUL_ORDINARY_RECEIPTS_ENABLED=true` on an isolated guest deployment. Its migration, `sql/migrations/20261203000200_ordinary_auction_receipts.sql`, requires the public receipt migration. It grants the server SELECT on an issuer- and moderation-filtered view while the new evidence table remains private.
+
+Run `node scripts/index-rehearsal-auction-events.mjs --read-only` with both ordinary RPC URLs configured. For an explicitly selected dedicated database with the reviewed sale already present, `--persist` verifies the same receipts before appending. A repeat with identical evidence returns `inserted:false`. The two additional receipts provide the opening and closing times without certifying complete history or worker health.
