@@ -406,7 +406,26 @@ async function getPublicProjectionArtworks(options = {}, throwOnUnavailable = fa
             }
             rows = result.data;
             rows.suppressed_artwork_ids = suppressed;
+        } else if (result.active_catalog) {
+            const scope = result.active_catalog;
+            const selected = window.ARTSOUL_CONTRACTS?.baseSepolia;
+            if (result.success !== true || scope.chain_id !== 84532 ||
+                !provenanceAddress(scope.core_address) || !provenanceAddress(scope.nft_address) ||
+                scope.core_address === scope.nft_address ||
+                (selected && (selected.chainId !== scope.chain_id || provenanceAddress(selected.core) !== scope.core_address ||
+                    provenanceAddress(selected.nft) !== scope.nft_address)) ||
+                !Array.isArray(result.data) || result.data.some(row => row?.chain_id !== scope.chain_id ||
+                    row.core_address !== scope.core_address || row.nft_address !== scope.nft_address || row.moderation_hidden === true)) {
+                throw new Error('Artwork catalog does not match the selected contracts.');
+            }
+            rows = result.data;
+            rows.active_catalog = scope;
+            rows.suppressed_artwork_ids = suppressed;
         } else {
+            if (typeof __ARTSOUL_ACTIVE_ORDINARY_CATALOG__ !== 'undefined' && __ARTSOUL_ACTIVE_ORDINARY_CATALOG__ &&
+                options.view !== 'archive' && !options.artwork_id && !options.id) {
+                throw new Error('The active artwork catalog is unavailable.');
+            }
             rows = await applyConfirmedAuctionUpdates(Array.isArray(result.data) ? result.data : [], options, suppressed);
         }
         rows.public_metrics = result.public_metrics || null;

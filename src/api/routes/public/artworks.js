@@ -3,7 +3,8 @@ import { getModerationAccess } from '../../moderation-access.js';
 import { PUBLIC_PROFILE_SOURCE } from '../../profile-fields.js';
 import { readArtworkAuraKinds } from '../../platform-artwork-aura.js';
 import { withCatalogMintOrigins } from '../../catalog-mint-origin.js';
-import { receiptIssuer, ordinaryReceiptRoute, historyCoversOrdinaryReceipt, readOrdinaryReceipts, readOrdinaryReceiptPage } from '../../ordinary-artwork-receipts.js';
+import { receiptIssuer, activeOrdinaryReceiptPage, ordinaryReceiptRoute, historyCoversOrdinaryReceipt, readOrdinaryReceipts, readOrdinaryReceiptPage } from '../../ordinary-artwork-receipts.js';
+import { earlierIssuer, earlierRecord } from '../../../ui/pilot-catalog.js';
 import { readAuraBorderSetting } from '../../aura-border-setting.js';
 import { allowedArtworkUrl, readArtworkMetadata } from '../../safe-artwork-fetch.js';
 import { readAIValuation } from '../../../features/artwork/ai-valuation-values.js';
@@ -1385,7 +1386,11 @@ async function getIssuerProjectionSnapshot(lookup, receiptRoute) {
 
 // Reuse the exact public projection for bounded private bookmark hydration.
 // This helper never takes a staff session and never bypasses hidden visibility.
-export async function readVisibleArtworkCard(chain, artworkId, responseScope) {
+export async function readVisibleArtworkCard(chain, artworkId, responseScope, coreAddress) {
+  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') {
+    if (coreAddress !== receiptIssuer.core || chain !== receiptIssuer.chain) return null;
+    return (await readActiveOrdinaryCatalog({ artworkId, limit: 1 })).data[0] ?? null;
+  }
   const read = async () => {
   const snapshot = responseScope?.boundary
     ? await buildDirectProjectionSnapshot({ chain, artworkId }, responseScope.boundary)
@@ -1409,6 +1414,13 @@ export async function readVisibleArtworkCards(chain, artworkIds, coreAddress, re
       artworkIds.some(id => typeof id !== 'string' || !/^[1-9][0-9]{0,77}$/.test(id) || BigInt(id) >= 2n ** 256n) ||
       !/^0x[0-9a-f]{40}$/.test(coreAddress) || /^0x0{40}$/.test(coreAddress)) throw new Error('Invalid search page');
   const ids = [...new Set(artworkIds)];
+  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') {
+    if (coreAddress !== receiptIssuer.core) return [];
+    const page = await readActiveOrdinaryCatalog({ artworkIds: ids, limit: ids.length });
+    if (page.hasMore) throw new Error('The selected artworks are temporarily unavailable');
+    const visible = new Map(page.data.map(card => [card.artwork_id, card]));
+    return ids.map(id => visible.get(id)).filter(Boolean);
+  }
   const read = async () => {
   const ownershipBoundary = responseScope ? responseScope.boundary : await readNftOwnershipBoundary();
   const data = await supabaseRest('rpc/read_public_search_cards', {
@@ -1450,10 +1462,8 @@ export async function readVisibleArtworkCards(chain, artworkIds, coreAddress, re
   return responseScope ? read() : readWithNftOwnershipRetry(read);
 }
 
-function receiptCardResponse(work, requestQuery) {
-  if (!work) throw Object.assign(new Error('Artwork unavailable.'), { statusCode: 404, code: 'ARTWORK_NOT_FOUND' });
-  if (requestQuery.owner) throw Object.assign(new Error('Current ownership is unavailable.'), { statusCode: 503, code: 'NFT_OWNERSHIP_UNAVAILABLE' });
-  const card = {
+function receiptCard(work) {
+  return {
     id: `v41:${work.chain_id}:${work.artwork_id}`, source: 'ordinary_artwork_receipts',
     chain_id: work.chain_id, core_address: work.core_address, nft_address: work.nft_address,
     artwork_id: work.artwork_id, blockchain_id: work.artwork_id, network: 'baseSepolia',
@@ -1464,8 +1474,58 @@ function receiptCardResponse(work, requestQuery) {
     ownership_profiles: Object.fromEntries([work.creator, work.first_collector].filter(Boolean).map(wallet => [wallet, null])),
     bids: []
   };
+}
+
+function receiptCardResponse(work, requestQuery) {
+  if (!work) throw Object.assign(new Error('Artwork unavailable.'), { statusCode: 404, code: 'ARTWORK_NOT_FOUND' });
+  if (requestQuery.owner) throw Object.assign(new Error('Current ownership is unavailable.'), { statusCode: 503, code: 'NFT_OWNERSHIP_UNAVAILABLE' });
+  const card = receiptCard(work);
   const data = filterCards([card], requestQuery);
   return { cacheControl: 'private, no-store', body: { success: true, source: card.source, data, count: data.length,
+    complete: false, public_metrics: null, suppressed_artwork_ids: [], warnings: [] } };
+}
+
+export async function readActiveOrdinaryCatalog(options) {
+  const { rows, hasMore } = await activeOrdinaryReceiptPage(options);
+  const data = await Promise.all(rows.map(async work => {
+    let uri = '';
+    try { uri = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(work.metadata_uri_hex, 'hex')); }
+    catch { /* A registration can contain bytes that are not a media URL. */ }
+    const mediaSource = allowedArtworkUrl(uri) ? uri : null;
+    const metadata = mediaSource ? await loadMetadataCached(mediaSource) : {};
+    const fields = publicMetadataFields(work, metadata);
+    if (!metadata.name && !metadata.title && work.catalog_title) fields.title = work.catalog_title;
+    return { ...receiptCard(work), ...fields, metadata_uri: mediaSource,
+      moderation_hidden: false };
+  }));
+  if (rows.length) {
+    // Moderation or a new sale may have changed while fetching the media.
+    // Re-read the same visible page before releasing any metadata.
+    const current = await activeOrdinaryReceiptPage(options);
+    if (current.hasMore !== hasMore || JSON.stringify(current.rows) !== JSON.stringify(rows)) throw creatorUnavailable();
+  }
+  return { data, hasMore, nextBefore: hasMore ? rows.at(-1).artwork_id : null };
+}
+
+async function activeCatalogResponse(query, lookup) {
+  if (query.owner) throw Object.assign(new Error('Current ownership is unavailable.'), { statusCode: 503, code: 'NFT_OWNERSHIP_UNAVAILABLE' });
+  if (['auctions', 'marketplace'].includes(query.view)) throw Object.assign(new Error('Current listings are temporarily unavailable.'), {
+    statusCode: 503, code: 'ARTWORKS_UNAVAILABLE'
+  });
+  const creatorScope = parseCreatorScope(query);
+  const limit = creatorScope?.limit ?? Math.trunc(Math.min(Math.max(toNumber(query.limit) || 100, 1), 200));
+  if ((!lookup && (query.id || query.artwork_id)) || (query.chain_id && ![84532, '84532'].includes(query.chain_id)) ||
+      (creatorScope?.cursor && creatorScope.cursor.chain !== receiptIssuer.chain) ||
+      (query.before_artwork_id !== undefined && (lookup || creatorScope || !creatorUint(query.before_artwork_id)))) throw invalidCreatorScope();
+  const page = await readActiveOrdinaryCatalog({ limit, before: creatorScope?.cursor?.id ?? query.before_artwork_id, creator: creatorScope?.creator,
+    artworkId: lookup?.artworkId });
+  if (lookup && !page.data.length) throw Object.assign(new Error('Artwork unavailable.'), { statusCode: 404, code: 'ARTWORK_NOT_FOUND' });
+  const data = filterCards(page.data, query);
+  const last = page.data.at(-1);
+  return { cacheControl: 'private, no-store', body: { success: true, source: 'ordinary_artwork_receipts', data, count: data.length,
+    active_catalog: { chain_id: receiptIssuer.chain, core_address: receiptIssuer.core, nft_address: receiptIssuer.nft },
+    ...(!lookup && !creatorScope && { next_before_artwork_id: page.nextBefore }),
+    ...(creatorScope && { creator_page: { has_more: page.hasMore, next_cursor: page.hasMore ? `${last.block_number}:${last.chain_id}:${last.artwork_id}` : null } }),
     complete: false, public_metrics: null, suppressed_artwork_ids: [], warnings: [] } };
 }
 
@@ -1481,11 +1541,21 @@ export default async function handler(req, res) {
       return { cacheControl: 'private, no-store', body: await readOrdinaryReceiptPage(requestQuery) };
     }
     const directLookup = parseDirectLookup(requestQuery);
-    const receiptRoute = receiptsEnabled && directLookup?.core ? await ordinaryReceiptRoute(directLookup) : null;
+    const activeCatalog = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
+    const earlierLookup = activeCatalog && directLookup?.core && earlierIssuer({ core_address: directLookup.core, nft_address: directLookup.nft });
+    const archive = activeCatalog && (requestQuery.view === 'archive' || (directLookup && (!directLookup.core || earlierLookup)));
+    if (activeCatalog && directLookup?.core && !earlierLookup &&
+        (archive || directLookup.core !== receiptIssuer.core || directLookup.nft !== receiptIssuer.nft)) {
+      throw Object.assign(new Error('Artwork unavailable.'), { statusCode: 404, code: 'ARTWORK_NOT_FOUND' });
+    }
+    if (activeCatalog && !archive) {
+      return activeCatalogResponse(requestQuery, directLookup);
+    }
+    const receiptRoute = !archive && receiptsEnabled && directLookup?.core ? await ordinaryReceiptRoute(directLookup) : null;
     if (receiptRoute?.partial) return receiptCardResponse(receiptRoute.work, requestQuery);
     const creatorScope = directLookup ? null : parseCreatorScope(requestQuery);
     const snapshot = receiptRoute ? await getIssuerProjectionSnapshot(directLookup, receiptRoute) : directLookup
-      ? await getDirectProjectionSnapshot(directLookup, requestQuery.fresh === '1')
+      ? await getDirectProjectionSnapshot(archive ? { chain: directLookup.chain, artworkId: directLookup.artworkId } : directLookup, requestQuery.fresh === '1')
       : creatorScope ? await buildCreatorProjectionSnapshot(creatorScope) : await getProjectionSnapshot();
     if (!snapshot) return receiptCardResponse(await readOrdinaryReceipts(directLookup), requestQuery);
     const { cards, bids, diagnostics, warnings, publicMetrics, ownership, deferredMetadata, creatorPage } = snapshot;
@@ -1510,7 +1580,7 @@ export default async function handler(req, res) {
     if (ownership && requestQuery.owner && (cards.length >= 200 || warnings.length || visibleCards.some(card => card.ownership_status === 'unavailable'))) {
       throw Object.assign(new Error('The complete collection is temporarily unavailable. Please retry.'), { code: 'NFT_OWNERSHIP_UNAVAILABLE', statusCode: 503 });
     }
-    let filteredCards = filterCards(visibleCards, requestQuery);
+    let filteredCards = filterCards(archive ? visibleCards.filter(earlierRecord) : visibleCards, requestQuery);
     let hydratedNow = false;
     if (deferredMetadata) {
       const missing = filteredCards.filter(card => !deferredMetadata.has(card.id));
@@ -1534,7 +1604,7 @@ export default async function handler(req, res) {
     }
     const data = isDirectArtworkLookup
       ? filteredCards.map(card => ({
-          ...card,
+          ...card, ...(archive && earlierLookup && { core_address: directLookup.core, nft_address: directLookup.nft }),
           bids: bids.get(keyFor(card.chain_id, card.auction_id)) || []
         }))
       : filteredCards;
@@ -1549,10 +1619,10 @@ export default async function handler(req, res) {
       source: 'v41_projection',
       data,
       count: data.length,
-      ...(!directLookup && !creatorScope && receiptsEnabled &&
+      ...(!activeCatalog && !directLookup && !creatorScope && receiptsEnabled &&
         { receipt_catalog: { chain_id: receiptIssuer.chain, core_address: receiptIssuer.core, nft_address: receiptIssuer.nft } }),
       suppressed_artwork_ids: suppressedArtworkIds,
-      public_metrics: isDirectArtworkLookup ? null : publicMetrics,
+      public_metrics: isDirectArtworkLookup || archive ? null : publicMetrics,
       ...(creatorPage ? { creator_page: creatorPage } : {}),
       diagnostics,
       warnings

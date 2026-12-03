@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { allowMethods, normalizeWallet, sendError, supabaseRest } from '../../backend.js';
 import { PUBLIC_PROFILE_SOURCE, PUBLIC_PROFILE_SELECT, publicProfile } from '../../profile-fields.js';
-import { readVisibleArtworkCards } from './artworks.js';
+import { readActiveOrdinaryCatalog, readVisibleArtworkCards } from './artworks.js';
+import { receiptIssuer } from '../../ordinary-artwork-receipts.js';
 import { readWithNftOwnershipResponse } from '../../nft-ownership.js';
 
 const CATEGORIES = ['artworks', 'auctions', 'artists'];
@@ -9,7 +10,7 @@ const validId = value => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(
 const invalid = () => Object.assign(new Error('Enter a valid search and category.'), { code: 'INVALID_SEARCH', statusCode: 400 });
 const fingerprint = (query, category) => createHash('sha256').update(JSON.stringify([query, category])).digest('hex').slice(0, 24);
 
-function parse(req) {
+function parse(req, catalog = '') {
   const raw = req.query?.q;
   if (typeof raw !== 'string') throw invalid();
   const query = raw.trim().replace(/\s+/gu, ' ');
@@ -24,7 +25,7 @@ function parse(req) {
     if (category === 'all' || typeof value !== 'string' || value.length > 400 || !/^[A-Za-z0-9_-]+$/.test(value)) throw invalid();
     try {
       const decoded = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
-      if (decoded.v !== 1 || decoded.q !== fingerprint(query, category) ||
+      if (decoded.v !== 1 || decoded.q !== fingerprint(query, category) || (decoded.catalog ?? '') !== catalog ||
           (category === 'artists' ? typeof decoded.k !== 'string' || !/^0x[0-9a-f]{40}$/.test(decoded.k) : !validId(decoded.k))) throw invalid();
       before = decoded.k;
     } catch { throw invalid(); }
@@ -32,14 +33,55 @@ function parse(req) {
   return { query, category, before };
 }
 
+async function activeSearch(input, catalog) {
+  const { query, category, before } = input;
+  const limit = category === 'all' ? 5 : 20;
+  const groups = Object.fromEntries(CATEGORIES.map(key => [key, { items: [], hasMore: false }]));
+  const artworkId = query.match(/^(?:#|artwork[: ]+)?([1-9]\d*)$/i)?.[1];
+  const wallet = normalizeWallet(query);
+  let next;
+  const jobs = [];
+  if (category === 'artworks' || category === 'all') jobs.push((async () => {
+    const page = await readActiveOrdinaryCatalog({ limit, ...(before && { before }),
+      ...(artworkId ? { artworkId } : wallet ? { creator: wallet } : { search: query }) });
+    groups.artworks = { items: page.data, hasMore: page.hasMore };
+    if (category === 'artworks' && page.hasMore) next = page.nextBefore;
+  })());
+  if ((category === 'artists' || category === 'all') && !artworkId) jobs.push((async () => {
+    const params = new URLSearchParams({ select: PUBLIC_PROFILE_SELECT, order: 'wallet_address.desc', limit: String(limit + 1),
+      profile_content_hidden: 'eq.false' });
+    if (wallet) params.append('wallet_address', 'eq.' + wallet);
+    else if (/^[\p{L}\p{N} .-]+$/u.test(query)) params.set('username', 'ilike.*' + query + '*');
+    else params.set('username', 'eq.' + query);
+    if (before) params.append('wallet_address', 'lt.' + before);
+    const rows = await supabaseRest(PUBLIC_PROFILE_SOURCE + '?' + params);
+    if (!Array.isArray(rows) || rows.length > limit + 1 || rows.some(row => row?.profile_content_hidden !== false ||
+        !/^0x[0-9a-f]{40}$/.test(row.wallet_address))) throw new Error('Public profiles unavailable');
+    groups.artists = { items: rows.slice(0, limit).map(publicProfile), hasMore: rows.length > limit };
+    if (category === 'artists' && groups.artists.hasMore) next = groups.artists.items.at(-1).wallet_address;
+  })());
+  // Registration and settlement receipts alone cannot establish which auctions are still live.
+  if (category === 'all' || category === 'auctions') groups.auctions.unavailable = true;
+  await Promise.all(jobs);
+  return { query, category, groups, nextCursor: next ? Buffer.from(JSON.stringify({
+    v: 1, catalog, q: fingerprint(query, category), k: next
+  })).toString('base64url') : null };
+}
+
 export default async function searchHandler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (!allowMethods(req, res, ['GET'])) return;
   try {
-    const input = parse(req);
+    const active = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
+    const input = parse(req, active ? receiptIssuer.core : '');
     const core = normalizeWallet(process.env.ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA);
     if (process.env.ARTSOUL_SEARCH_ENABLED !== 'true' || !core || /^0x0{40}$/.test(core)) {
       throw Object.assign(new Error('Search is not available yet. Please try again later.'), { code: 'SEARCH_UNAVAILABLE', statusCode: 503 });
+    }
+    if (active) {
+      if (core !== receiptIssuer.core || normalizeWallet(process.env.ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA) !== receiptIssuer.nft ||
+          process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED !== 'true') throw new Error('Active catalog configuration mismatch');
+      return res.status(200).json(await activeSearch(input, core));
     }
     const requireSearchConfig = () => {
       if (process.env.ARTSOUL_SEARCH_ENABLED !== 'true' || normalizeWallet(process.env.ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA) !== core) {

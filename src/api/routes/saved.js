@@ -2,7 +2,8 @@ import { allowMethods, normalizeWallet, requireWallet, sendError, supabaseRest }
 import { publicOrigin, readBoundedJson, serviceError } from '../launch-services.js';
 import { readSavedConfig } from '../saved-config.js';
 import { readWithNftOwnershipResponse } from '../nft-ownership.js';
-import { readVisibleArtworkCard } from './public/artworks.js';
+import { activeOrdinaryReceiptPage, receiptIssuer } from '../ordinary-artwork-receipts.js';
+import { readVisibleArtworkCard, readVisibleArtworkCards } from './public/artworks.js';
 
 const PAGE_SIZE = 20;
 const LOOKUP_SIZE = 200;
@@ -29,8 +30,19 @@ function currentDeployment(row, config) {
 
 // Read only current existence and public visibility, without staff exceptions.
 // Never trust the cached feed's visibility when returning a private Saved page.
-async function visibleArtworkIds(ids, chain) {
+async function visibleArtworkIds(ids, chain, core) {
   if (!ids.length) return new Set();
+  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') {
+    if (chain !== receiptIssuer.chain || core !== receiptIssuer.core) return new Set();
+    const visible = new Set();
+    for (let offset = 0; offset < ids.length; offset += PAGE_SIZE) {
+      const artworkIds = ids.slice(offset, offset + PAGE_SIZE);
+      const page = await activeOrdinaryReceiptPage({ artworkIds, limit: artworkIds.length });
+      if (page.hasMore) throw new Error('Saved artwork visibility is unavailable');
+      for (const row of page.rows) visible.add(row.artwork_id);
+    }
+    return visible;
+  }
   const filter = `chain_id=eq.${chain}&artwork_id=in.(${ids.join(',')})`;
   const [artworks, visibility] = await Promise.all([
     supabaseRest(`v41_artworks?select=artwork_id::text&${filter}&limit=${ids.length}`),
@@ -57,7 +69,9 @@ async function readSaved(req, wallet, config, responseScope) {
     const rows = await supabaseRest(`saved_artworks?wallet_address=eq.${wallet}&chain_id=eq.${config.chainId}&core_address=eq.${config.coreAddress}` +
       `&artwork_id=in.(${ids.join(',')})&select=artwork_id::text&limit=${LOOKUP_SIZE}`);
     if (!Array.isArray(rows) || rows.length > ids.length || rows.some(row => !ids.includes(row.artwork_id))) throw new Error('Invalid saved lookup');
-    return { wallet, chainId: config.chainId, coreAddress: config.coreAddress, artworkIds: [...new Set(rows.map(row => row.artwork_id))] };
+    let artworkIds = [...new Set(rows.map(row => row.artwork_id))];
+    if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') artworkIds = [...await visibleArtworkIds(artworkIds, chain, core)];
+    return { wallet, chainId: config.chainId, coreAddress: config.coreAddress, artworkIds };
   }
   const before = req.query?.before;
   if (before !== undefined && !cursor(before)) throw fail('INVALID_SAVED_CURSOR', 'Choose a valid saved artwork page.');
@@ -72,7 +86,11 @@ async function readSaved(req, wallet, config, responseScope) {
     (i > 0 && BigInt(row.id) >= BigInt(rows[i - 1].id)))) throw new Error('Invalid saved page');
   const page = rows.slice(0, PAGE_SIZE);
   const activeIds = [...new Set(page.filter(row => currentDeployment(row, config)).map(row => row.artwork_id))];
-  const visible = await visibleArtworkIds(activeIds, config.chainId);
+  const activeCatalog = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
+  const hydrated = activeCatalog && activeIds.length
+    ? new Map((await readVisibleArtworkCards(config.chainId, activeIds, config.coreAddress)).map(card => [card.artwork_id, card]))
+    : new Map();
+  const visible = activeCatalog ? new Set(hydrated.keys()) : await visibleArtworkIds(activeIds, config.chainId, config.coreAddress);
   const items = [];
   // A page is bounded to twenty rows; cap simultaneous exact projections at four.
   for (let offset = 0; offset < page.length; offset += 4) {
@@ -80,7 +98,7 @@ async function readSaved(req, wallet, config, responseScope) {
       chain_id: Number(row.chain_id), core_address: row.core_address, artwork_id: row.artwork_id,
       created_at: row.created_at,
       artwork: currentDeployment(row, config) && visible.has(row.artwork_id)
-        ? await readVisibleArtworkCard(config.chainId, row.artwork_id, responseScope) : null
+        ? hydrated.get(row.artwork_id) ?? await readVisibleArtworkCard(config.chainId, row.artwork_id, responseScope, config.coreAddress) : null
     }))));
   }
   return { wallet, items, nextCursor: rows.length > PAGE_SIZE ? page.at(-1).id : null };
@@ -106,7 +124,8 @@ export default async function handler(req, res) {
         return data;
       };
       // The membership lookup has no lifecycle projection to qualify.
-      const data = req.query?.artwork_ids !== undefined ? await read() : await readWithNftOwnershipResponse(read);
+      const data = req.query?.artwork_ids !== undefined || process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true'
+        ? await read() : await readWithNftOwnershipResponse(read);
       requireSavedConfig();
       return res.status(200).json(data);
     }
@@ -120,7 +139,7 @@ export default async function handler(req, res) {
     const { chain, core, id } = identity(body);
     if (body.saved) {
       if (chain !== config.chainId || core !== config.coreAddress) throw fail('SAVED_DEPLOYMENT_MISMATCH', 'This artwork belongs to another deployment.', 409);
-      if (!(await visibleArtworkIds([id], chain)).has(id)) throw fail('ARTWORK_UNAVAILABLE', 'This artwork is not publicly available.', 404);
+      if (!(await visibleArtworkIds([id], chain, core)).has(id)) throw fail('ARTWORK_UNAVAILABLE', 'This artwork is not publicly available.', 404);
       await supabaseRest('saved_artworks?on_conflict=wallet_address,chain_id,core_address,artwork_id', {
         method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
         body: [{ wallet_address: wallet, chain_id: chain, core_address: core, artwork_id: id }]

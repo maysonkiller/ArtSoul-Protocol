@@ -613,7 +613,7 @@ const { useState, useEffect, useRef } = React;
                 let result = Array.isArray(artworks) ? [...artworks] : [];
 
                 result = result.filter(artwork =>
-                    artwork?.source === 'v41_projection' &&
+                    (artwork?.source === 'v41_projection' || window.ArtSoulArtworkCard?.isRegistration?.(artwork)) &&
                     artwork.is_hidden !== true &&
                     artwork.is_blocked !== true &&
                     artwork.is_deleted !== true
@@ -1157,13 +1157,14 @@ const { useState, useEffect, useRef } = React;
                 }
                 const unique = projected.creator_page ? [...new Map(combined.filter(row => !suppressedArtworkIds.has(String(row.id).toLowerCase())).map(row => [row.id, row])).values()] : projected;
                 const filtered = filterCanonicalProfileArtworks(unique, walletAddress, galleryType);
-                const pendingIndexerArtworks = loadPendingIndexerArtworks(walletAddress, galleryType)
+                const pendingIndexerArtworks = (projected.active_catalog ? [] : loadPendingIndexerArtworks(walletAddress, galleryType))
                     .filter(artwork => ![...artworkIdentityKeys(artwork)]
                         .some(key => suppressedArtworkIds.has(key)));
                 const corpus = sortNewestFirst(mergePendingIndexerArtworks(filtered || [], pendingIndexerArtworks));
                 return {
                     corpus,
-                    items: corpus.filter(artwork => window.ArtSoulArtworkCard?.hasSafeMedia?.(artwork) === true),
+                    items: corpus.filter(artwork => window.ArtSoulArtworkCard?.hasSafeMedia?.(artwork) === true ||
+                        window.ArtSoulArtworkCard?.isRegistration?.(artwork)),
                     ...(creatorPage?.has_more ? { incomplete: true } : {})
                 };
             }

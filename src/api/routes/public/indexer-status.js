@@ -252,6 +252,9 @@ export default async function handler(req, res) {
   if (['chain_id', 'core_address', 'nft_address'].some(key => Object.hasOwn(params, key))) {
     return issuerStatus(params, res);
   }
+  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') {
+    return issuerStatus({ chain_id: String(receiptIssuer.chain), core_address: receiptIssuer.core }, res);
+  }
 
   try {
     const warnings = [];

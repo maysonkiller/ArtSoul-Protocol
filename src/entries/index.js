@@ -708,21 +708,24 @@ let morphActive = false;
                 (artworks || []).forEach(art => {
                     artworkIdentityKeys(art).forEach(key => indexedKeys.add(key));
                 });
-                const pendingArtworks = readPendingIndexerArtworks()
+                const pendingArtworks = (artworks.active_catalog ? [] : readPendingIndexerArtworks())
                     .filter(art => !hasAnyArtworkIdentity(art, indexedKeys))
                     .filter(art => ![...artworkIdentityKeys(art)].some(key => suppressedArtworkIds.has(key)))
                     .filter(art => !window.ArtSoulArtworkCard?.isHidden?.(art));
                 artworks = [...pendingArtworks, ...(artworks || [])]
-                    .filter(art => art?.source === 'v41_projection' || art?.source === 'pending_indexer')
+                    .filter(art => art?.source === 'v41_projection' || art?.source === 'pending_indexer' || window.ArtSoulArtworkCard?.isRegistration?.(art))
                     .filter(art => !window.ArtSoulArtworkCard?.isHidden?.(art));
 
                 // Homepage = top works by Discovery Rank (canon). Render ONLY real
                 // works that have data — no curated "Awaiting…" placeholder slots.
                 const spotlight = window.ArtSoulDiscovery?.buildHomepageSpotlights(artworks, 12);
-                const rankedWorks = (spotlight?.ranked && spotlight.ranked.length
+                const ranked = (spotlight?.ranked && spotlight.ranked.length
                     ? spotlight.ranked
                     : artworks.filter(hasRenderableArtworkMedia)
-                ).slice(0, HOMEPAGE_MAX_CARDS);
+                );
+                const rankedIds = new Set(ranked.map(art => art.id));
+                const rankedWorks = ranked.concat(artworks.filter(art =>
+                    window.ArtSoulArtworkCard?.isRegistration?.(art) && !rankedIds.has(art.id))).slice(0, HOMEPAGE_MAX_CARDS);
                 const slots = rankedWorks.map(artwork => ({
                     label: 'Discovery Spotlight',
                     reason: window.ArtSoulDiscovery?.classifyLifecycle?.(artwork)?.label || 'Community signal',

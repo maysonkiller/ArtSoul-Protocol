@@ -3181,6 +3181,8 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             const shareIntent = artworkShareIntent({ ...artwork, creator_name: creatorName }, window.location.origin);
             const shareUrl = issuerView && artwork.moderation_hidden !== true &&
                 window.ArtSoulArtworkUrl.artworkPath(artwork.id, artwork);
+            const reportUrl = shareUrl && 'mailto:artsoulprotocol@gmail.com?subject=Artwork%20report&body=' +
+                encodeURIComponent(window.location.origin + shareUrl);
             const communityPanel = (
                 <section key="community" className="artwork-page-panel artwork-page-trust artwork-mobile-trust" aria-label="Community signals">
                         <div data-visit-slot="community" hidden />
@@ -4242,7 +4244,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                             </div>
                             <aside className="artwork-page-right">
                                 {twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
-                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareUrl && <> / <a href={shareUrl} target="_blank" rel="noopener noreferrer">Share link</a></>}{shareIntent && <> / <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
+                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareUrl && <> / <a href={shareUrl} target="_blank" rel="noopener noreferrer">Share link</a></>}{reportUrl && <> / <a href={reportUrl}>Report artwork by email</a></>}{shareIntent && <> / <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
                                 {requestedIssuer && walletRenderState.settled && walletRenderState.address && <RegisteredAuction
                                     key={[artworkId, requestedIssuer.core_address, requestedIssuer.nft_address, walletRenderState.address,
                                         walletRenderState.chainId, artwork.transaction_hash].join('/')}

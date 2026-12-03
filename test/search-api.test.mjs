@@ -5,6 +5,7 @@ import test from 'node:test';
 import { allowMethods, normalizeWallet, sendError, supabaseRest } from '../src/api/backend.js';
 import { PUBLIC_PROFILE_SOURCE, PUBLIC_PROFILE_SELECT, publicProfile } from '../src/api/profile-fields.js';
 import { readVisibleArtworkCards } from '../src/api/routes/public/artworks.js';
+import { receiptIssuer } from '../src/api/ordinary-artwork-receipts.js';
 import { readWithNftOwnershipResponse } from '../src/api/nft-ownership.js';
 
 const A=`0x${'1'.repeat(40)}`,B=`0x${'2'.repeat(40)}`,CORE=`0x${'3'.repeat(40)}`;
@@ -12,11 +13,31 @@ const env={SUPABASE_URL:'https://search.example.test',SUPABASE_SERVICE_ROLE_KEY:
   ARTSOUL_SEARCH_ENABLED:'true',ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA:CORE};
 const source=fs.readFileSync('src/api/routes/public/search.js','utf8').replace(/^import .*;\r?$/gm,'')
   .replace('export default async function searchHandler','return async function searchHandler');
-function handler(hydrate){return new Function('createHash','allowMethods','normalizeWallet','sendError','supabaseRest',
-  'PUBLIC_PROFILE_SOURCE','PUBLIC_PROFILE_SELECT','publicProfile','readVisibleArtworkCards','readWithNftOwnershipResponse',source)(createHash,allowMethods,normalizeWallet,sendError,supabaseRest,
-    PUBLIC_PROFILE_SOURCE,PUBLIC_PROFILE_SELECT,publicProfile,hydrate,readWithNftOwnershipResponse);}
+function handler(hydrate, activeCatalog){return new Function('createHash','allowMethods','normalizeWallet','sendError','supabaseRest',
+  'PUBLIC_PROFILE_SOURCE','PUBLIC_PROFILE_SELECT','publicProfile','readVisibleArtworkCards','readWithNftOwnershipResponse','receiptIssuer','readActiveOrdinaryCatalog',source)(createHash,allowMethods,normalizeWallet,sendError,supabaseRest,
+    PUBLIC_PROFILE_SOURCE,PUBLIC_PROFILE_SELECT,publicProfile,hydrate,readWithNftOwnershipResponse,receiptIssuer,activeCatalog);}
 function response(){return{statusCode:200,headers:{},body:null,setHeader(k,v){this.headers[k]=v;},status(v){this.statusCode=v;return this;},json(v){this.body=v;return this;},end(){}};}
 const json=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+
+test('active catalog search resolves the registered work without consulting the earlier market', async t => {
+  const config = { ARTSOUL_ACTIVE_ORDINARY_CATALOG: 'true', ARTSOUL_SEARCH_ENABLED: 'true',
+    ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA: receiptIssuer.core, ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA: receiptIssuer.nft,
+    ARTSOUL_ORDINARY_RECEIPTS_ENABLED: 'true' };
+  const previous = Object.fromEntries(Object.keys(config).map(key => [key, process.env[key]]));
+  Object.assign(process.env, config);
+  t.after(() => { for (const [key, value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  } });
+  const row = { chain_id: 84532, core_address: receiptIssuer.core, nft_address: receiptIssuer.nft, artwork_id: '1' };
+  const res = response();
+  await handler(() => assert.fail('Unexpected earlier market'), async options => {
+    assert.deepEqual(options, { limit: 5, artworkId: '1' });
+    return { data: [row], hasMore: false, nextBefore: null };
+  })({ query: { q: '#1' }, method: 'GET', headers: {} }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.groups.artworks.items, [row]);
+  assert.equal(res.body.groups.auctions.unavailable, true);
+});
 function card(id,extra={}){return{artwork_id:id,chain_id:84532,title:'Public title',status:'auction',auction_end_time:'2099-01-01T00:00:00Z',...extra};}
 
 test('global search API bounds queries, groups and public data',async t=>{

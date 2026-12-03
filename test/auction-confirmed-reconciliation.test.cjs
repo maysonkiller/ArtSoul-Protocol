@@ -82,6 +82,20 @@ function client({ store = new Map(), time = clock(), reply = () => ({ data: [] }
   return { db: window.ArtSoulDB, requests, events, store, time, window };
 }
 
+test('cached prototype confirmations cannot add a card to an empty active catalog', async () => {
+  const scope = { chain_id: CHAIN, core_address: CORE, nft_address: CREATOR };
+  let items = [];
+  const api = client({ reply: () => ({ success: true, active_catalog: scope, data: items }) });
+  api.window.ARTSOUL_CONTRACTS = { baseSepolia: { chainId: CHAIN, core: CORE, nft: CREATOR } };
+  api.db.recordConfirmedAuction(confirmed());
+  const result = await api.db.getPublicProjectionArtworks({ limit: 200 }, true);
+  assert.equal(result.length, 0);
+  assert.equal(result.active_catalog.core_address, CORE);
+  assert.equal(api.requests.length, 1);
+  items = [row()];
+  await assert.rejects(() => api.db.getPublicProjectionArtworks({ limit: 200 }, true), { code: 'ARTWORK_READ_UNAVAILABLE' });
+});
+
 test('a qualified artwork link reads the same issued work and receipt throughout, even with a cached twin', async () => {
   const issuer = { core_address: CORE, nft_address: CREATOR };
   const work = row({ ...issuer, transaction_hash: HASH, block_number: 50, registration_log_index: 2 });

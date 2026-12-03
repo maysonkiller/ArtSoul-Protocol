@@ -48,6 +48,7 @@ const { useState, useEffect, useMemo, useRef } = React;
             const [failedMedia, setFailedMedia] = useState(() => new Map());
             const loadSequenceRef = useRef(0);
             const initialLoad = loading && artworkCorpus === null;
+            const archive = ordinaryRelease() && new URLSearchParams(location.search).get('archive') === '1';
 
             // Filters
             const [activeTab, setActiveTab] = useState(getInitialGalleryTab);
@@ -317,7 +318,8 @@ const { useState, useEffect, useMemo, useRef } = React;
                     artwork.is_deleted !== true
                 );
                 result = result.filter(artwork => (
-                    window.ArtSoulArtworkCard?.hasSafeMedia?.(artwork) ?? hasSafeMedia(artwork)
+                    window.ArtSoulArtworkCard?.isRegistration?.(artwork) ||
+                    (window.ArtSoulArtworkCard?.hasSafeMedia?.(artwork) ?? hasSafeMedia(artwork))
                 ));
                 if (!globalSearch && window.ArtSoulDiscovery?.filterForGalleryTab) {
                     result = window.ArtSoulDiscovery.filterForGalleryTab(result, activeTab);
@@ -399,9 +401,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                         throw new Error('Artwork data source is not ready');
                     }
 
-                    data = await db.getPublicProjectionArtworks({
-                        limit: 200
-                    }, true);
+                    data = await db.getPublicProjectionArtworks(archive ? { view: 'archive', limit: 200 } : { limit: 200 }, true);
 
                     if (loadId !== loadSequenceRef.current) {
                         return;
@@ -436,7 +436,7 @@ const { useState, useEffect, useMemo, useRef } = React;
             }
 
             const pilot = ordinaryRelease();
-            if (pilot && new URLSearchParams(location.search).get('archive') === '1') {
+            if (archive) {
                 const records = (artworkCorpus || []).filter(earlierRecord);
                 return <section><h1>Earlier catalog</h1><p>View-only artwork records.</p><a href="/gallery#all">Return to gallery</a>
                     {loading || loadError || !records.length ? <p role="status">{loading ? 'Loading…' :
@@ -447,7 +447,7 @@ const { useState, useEffect, useMemo, useRef } = React;
             }
             return (
                 <>
-                        {pilot && !loading && !reviewedPair(artworkCorpus?.receipt_catalog?.core_address, artworkCorpus?.receipt_catalog?.nft_address) &&
+                        {pilot && !loading && !artworkCorpus?.active_catalog && !reviewedPair(artworkCorpus?.receipt_catalog?.core_address, artworkCorpus?.receipt_catalog?.nft_address) &&
                             <p role="status">The registration catalog is temporarily unavailable.</p>}
                         {pilot && <a href="/gallery?archive=1">Earlier catalog · View only</a>}
                         <div data-visit-slot="gallery-filter" hidden />

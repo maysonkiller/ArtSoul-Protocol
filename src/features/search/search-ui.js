@@ -19,11 +19,14 @@ function rememberQuery() {
     const query = normalizeSearchQuery(input.value); if (!canSearch(query)) return;
     history.queries = [query, ...history.queries.filter(v => v !== query)].slice(0, 6); writeSearchHistory(storage, history);
 }
-function rememberView(kind, id) {
-    history.views = [{ kind, id }, ...history.views.filter(v => v.kind !== kind || v.id !== id)].slice(0, 6);
+function rememberView(kind, id, issuer) {
+    const view = kind === 'artwork' && issuer?.core_address && issuer?.nft_address
+        ? { kind, id, core_address: issuer.core_address, nft_address: issuer.nft_address } : { kind, id };
+    history.views = [view, ...history.views.filter(v => v.kind !== kind || v.id !== id ||
+        v.core_address !== view.core_address || v.nft_address !== view.nft_address)].slice(0, 6);
     writeSearchHistory(storage, history); rememberQuery();
 }
-function artworkHref(id) { return window.ArtSoulArtworkUrl.artworkPath(`v41:84532:${id}`); }
+function artworkHref(id, issuer) { return window.ArtSoulArtworkUrl.artworkPath(`v41:84532:${id}`, issuer); }
 function close() { if (dialog?.open) dialog.close(); }
 function closeForNavigation(event) {
     const link = event.currentTarget;
@@ -121,7 +124,10 @@ function resultLink(item, key) {
     } else {
         id = String(item.artwork_id || item.blockchain_id || '');
         if (!/^[1-9][0-9]{0,77}$/.test(id) || Number(item.chain_id) !== 84532) return null;
-        const card = window.ArtSoulArtworkCard; link.href = artworkHref(id);
+        const card = window.ArtSoulArtworkCard;
+        const href = artworkHref(id, item);
+        if (!href) return null;
+        link.href = href;
         const media = card.mediaDescriptor(item); const image = ['image', 'gif'].includes(media.type) ? media.thumbnailUrl : media.poster;
         addImage(link, image, '/ARTSOULlogo-clean.png');
         const creator = card.creatorLabel(item), lifecycle = card.statusInfo(item).label, price = card.formatPrice(item);
@@ -135,7 +141,7 @@ function resultLink(item, key) {
         }
         link.title = [item.title || `Artwork #${id}`, creator, lifecycle, price].filter(Boolean).join(' — ');
     }
-    link.append(text); link.addEventListener('click', event => { rememberView(key === 'artists' ? 'artist' : ['pages', 'docs'].includes(key) ? key : 'artwork', id); closeForNavigation(event); }); return link;
+    link.append(text); link.addEventListener('click', event => { rememberView(key === 'artists' ? 'artist' : ['pages', 'docs'].includes(key) ? key : 'artwork', id, item); closeForNavigation(event); }); return link;
 }
 function renderRecent() {
     history = readSearchHistory(storage);
@@ -148,7 +154,9 @@ function renderRecent() {
     if (history.views.length) { results.append(element('h4', '', 'Recently opened from search'));
         for (const view of history.views) { const entry = getSiteSearchEntry(view.kind, view.id);
             const link = element('a', 'artsoul-search-recent-link', entry?.title || (view.kind === 'artwork' ? `Artwork #${view.id}` : `Artist ${view.id.slice(0, 8)}…${view.id.slice(-6)}`));
-            link.href = entry?.url || (view.kind === 'artwork' ? artworkHref(view.id) : '/profile?address=' + encodeURIComponent(view.id));
+            const href = entry?.url || (view.kind === 'artwork' ? artworkHref(view.id, view) : '/profile?address=' + encodeURIComponent(view.id));
+            if (!href) continue;
+            link.href = href;
             link.addEventListener('click', closeForNavigation); results.append(link); }
     }
 }
@@ -173,6 +181,9 @@ function render(value) {
     }
     status.textContent = value.status === 'loading' ? 'Searching art and people…' : value.status === 'error' ? value.error + (count ? ' Available pages and documentation are shown below.' : '') :
         count ? `${count} ${category === 'all' ? 'matches' : labels[category].toLowerCase()} shown.` : 'No matches. Try another title, name, topic or artwork number.';
+    if (value.status === 'ready' && value.groups.auctions.unavailable) {
+        status.textContent = (count ? status.textContent + ' ' : '') + 'Live auction results are temporarily unavailable.';
+    }
     if (value.nextCursor) { const more = button(value.status === 'more' ? 'Loading…' : 'Load more', () => state.search(input.value, category, true)); more.disabled = value.status === 'more'; results.append(more); }
 }
 async function open(query) {

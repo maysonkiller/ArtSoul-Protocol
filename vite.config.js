@@ -283,7 +283,10 @@ function serveArtworkPage(server) {
 }
 
 export default defineConfig({
-    define: { __ARTSOUL_ORDINARY_RELEASE__: JSON.stringify(process.env.ARTSOUL_BROWSER_ISSUER === 'ordinary') },
+    define: {
+        __ARTSOUL_ORDINARY_RELEASE__: JSON.stringify(process.env.ARTSOUL_BROWSER_ISSUER === 'ordinary'),
+        __ARTSOUL_ACTIVE_ORDINARY_CATALOG__: JSON.stringify(process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true')
+    },
     appType: 'mpa',
     resolve: { alias: { [ethersAsset]: ethersBrowserFile } },
     optimizeDeps: { rolldownOptions: { plugins: [reownFrameCompatibility()] } },

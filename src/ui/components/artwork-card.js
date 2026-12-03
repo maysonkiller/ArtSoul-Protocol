@@ -638,6 +638,19 @@
         return window.ArtSoulArtworkUrl.artworkPath(id, artwork);
     }
 
+    function isRegistration(artwork) {
+        return artwork?.source === 'ordinary_artwork_receipts' && artwork.chain_id === 84532 &&
+            !isHidden(artwork) && /^0x[0-9a-f]{64}$/i.test(artwork.transaction_hash) &&
+            !!artwork.core_address && !!artwork.nft_address && Boolean(detailHref(artwork));
+    }
+
+    function registrationCard(h, artwork) {
+        return h('a', { className: 'artsoul-artwork-card artsoul-card-body', href: detailHref(artwork) },
+            h('strong', { className: 'artsoul-card-title' }, artwork.title || `Artwork #${artwork.artwork_id}`),
+            h('span', { className: 'artsoul-card-creator' }, 'Creator: ' + creatorLabel(artwork)),
+            h('span', { className: 'artsoul-card-status' }, artwork.token_id ? `Minted NFT #${artwork.token_id}` : 'Registration recorded'));
+    }
+
     function cardActionItems(artwork = {}, config = {}) {
         const href = detailHref(artwork);
         if (!href || href.includes('id=pending%3A')) return [];
@@ -1028,7 +1041,7 @@
 
     function createCardElement(artwork = {}, options = {}) {
         if (options.respectHidden !== false && isHidden(artwork)) return null;
-        if (!hasSafeMedia(artwork)) return null;
+        if (!hasSafeMedia(artwork)) return isRegistration(artwork) ? registrationCard(cardElement, artwork) : null;
 
         const href = options.href === false ? '' : (options.href || detailHref(artwork));
         const card = document.createElement('div');
@@ -1358,7 +1371,7 @@
         const [mediaUnavailable, setMediaUnavailable] = React.useState(false);
         React.useEffect(() => setMediaUnavailable(false), [mediaUrl(artwork)]);
         if (respectHidden !== false && isHidden(artwork)) return null;
-        if (!hasSafeMedia(artwork) || mediaUnavailable) return null;
+        if (!hasSafeMedia(artwork) || mediaUnavailable) return isRegistration(artwork) ? registrationCard(h, artwork) : null;
 
         const status = cardPreviewInfo(artwork);
         const summary = cardSummary(artwork);
@@ -1470,6 +1483,7 @@
         mediaType,
         mediaDescriptor,
         hasSafeMedia,
+        isRegistration,
         detailHref,
         videoPreviewSource,
         retryVideoPreview,

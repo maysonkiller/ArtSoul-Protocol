@@ -50,10 +50,11 @@ export function createSearchState({ request = fetch, onChange = () => {} } = {})
                 if (!Array.isArray(group?.items) || group.items.some(item => !item || typeof item !== 'object') ||
                     group.items.length > (category === 'all' ? 5 : 20) || typeof group.hasMore !== 'boolean') throw new Error('Search returned an invalid response. Please try again.');
                 const old = append ? state.groups[key].items : [];
-                const identity = item => key === 'artists' ? item?.wallet_address : `${item?.chain_id}:${item?.artwork_id || item?.blockchain_id}`;
+                const identity = item => key === 'artists' ? item?.wallet_address :
+                    `${item?.chain_id}:${item?.core_address || ''}:${item?.nft_address || ''}:${item?.artwork_id || item?.blockchain_id}`;
                 const items = new Map(old.map(item => [identity(item), item]));
                 for (const item of group.items) items.set(identity(item), item);
-                groups[key] = { items: [...items.values()], hasMore: group.hasMore };
+                groups[key] = { items: [...items.values()], hasMore: group.hasMore, ...(group.unavailable === true && { unavailable: true }) };
             }
             publish({ groups, nextCursor: body.nextCursor, status: 'ready', error: '' });
         } catch (error) {

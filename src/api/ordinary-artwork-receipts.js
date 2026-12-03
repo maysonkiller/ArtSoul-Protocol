@@ -8,6 +8,9 @@ export const receiptIssuer = Object.freeze({ chain: 84532, core: '0xc4b756b6e371
 export async function ordinaryReceiptRoute(lookup) {
   const { chain, core, nft } = lookup;
   if (chain !== receiptIssuer.chain || core !== receiptIssuer.core || nft !== receiptIssuer.nft) return null;
+  // The shared database still has chain-only legacy projections. They cannot
+  // supply visibility, current ownership or lifecycle for this catalog.
+  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') return { partial: true, work: await readOrdinaryReceipts(lookup) };
   const active = readNftOwnershipConfig();
   if (active?.coreAddress !== core || active?.nftAddress !== nft) return { partial: true, work: await readOrdinaryReceipts(lookup) };
   let boundary;
@@ -52,15 +55,19 @@ async function readRows({ chain, core, nft }, filters, limit, count = false, auc
   const select = 'chain_id,core_address,nft_address,artwork_id::text,creator,block_number,log_index,transaction_hash,' +
     'auction_id::text,token_id::text,price_wei::text,first_collector,sale_hash,sale_block,sale_log,mint_log,mint_time';
   try {
-    const view = auctionEvents ? 'ordinary_artwork_auction_receipts' : 'ordinary_artwork_receipts';
+    const activeCatalog = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
+    const view = activeCatalog ? 'ordinary_catalog_receipts' : auctionEvents ? 'ordinary_artwork_auction_receipts' : 'ordinary_artwork_receipts';
     const fields = auctionEvents ? select + ',open_hash,open_block,open_log,open_time,start_wei::text,duration_seconds,close_log,payment_deadline' : select;
     const response = await supabaseRest(view + '?' + new URLSearchParams({
-      select: fields, chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
+      select: activeCatalog ? fields + ',metadata_uri_hex,catalog_title' : fields, chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
       ...filters, limit
-    }), count ? { headers: { Prefer: 'count=estimated' }, includeContentRange: true } : {});
+    }), count ? { headers: { Prefer: activeCatalog ? 'count=exact' : 'count=estimated' }, includeContentRange: true } : {});
     const rows = count ? response.data : response;
     if (!Array.isArray(rows) || rows.length > limit) throw new Error();
     for (const row of rows) {
+      if (activeCatalog && (typeof row.metadata_uri_hex !== 'string' || row.metadata_uri_hex.length > 4096 ||
+          !/^(?:[0-9a-f]{2})+$/.test(row.metadata_uri_hex) ||
+          !(row.catalog_title === null || typeof row.catalog_title === 'string'))) throw new Error();
       if (row.chain_id !== chain || row.core_address !== core || row.nft_address !== nft || !uint(row.artwork_id) ||
         !wallet(row.creator) || !index(row.block_number) || !index(row.log_index) || !hash(row.transaction_hash)) throw new Error();
       const noSale = saleFields.every(field => row[field] === null);
@@ -87,10 +94,45 @@ function unavailable() {
 }
 
 export async function readOrdinaryReceipts(lookup) {
-  const auctionEvents = process.env.ARTSOUL_ORDINARY_AUCTION_RECEIPTS_ENABLED === 'true';
+  const auctionEvents = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true' ||
+    process.env.ARTSOUL_ORDINARY_AUCTION_RECEIPTS_ENABLED === 'true';
   const { rows } = await readRows(lookup, { artwork_id: 'eq.' + lookup.artworkId }, 2, false, auctionEvents);
   if (rows.length > 1 || (rows.length && rows[0].artwork_id !== lookup.artworkId)) throw unavailable();
   return rows[0] || null;
+}
+
+export async function activeOrdinaryReceiptPage({ limit, before, creator, artworkId, artworkIds, search }) {
+  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG !== 'true' || process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED !== 'true' ||
+      process.env.ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA?.toLowerCase() !== receiptIssuer.core ||
+      process.env.ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA?.toLowerCase() !== receiptIssuer.nft) throw unavailable();
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200 || (before != null && !uint(before)) ||
+      (artworkId != null && !uint(artworkId)) ||
+      (artworkIds != null && (!Array.isArray(artworkIds) || !artworkIds.length || artworkIds.length > 20 ||
+        artworkIds.some(id => !uint(id)) || artworkId || before)) || (creator != null && !wallet(creator)) ||
+      (search != null && (typeof search !== 'string' || !search.trim() || [...search].length > 100))) {
+    throw Object.assign(new Error('Invalid artwork catalog request.'), { statusCode: 400, code: 'INVALID_ARTWORK_LOOKUP' });
+  }
+  if (before && artworkId && BigInt(artworkId) >= BigInt(before)) return { rows: [], hasMore: false };
+  const filters = { order: 'artwork_id.desc' };
+  if (artworkId) filters.artwork_id = 'eq.' + artworkId;
+  else if (artworkIds) filters.artwork_id = 'in.(' + artworkIds.join(',') + ')';
+  else if (before) filters.artwork_id = 'lt.' + before;
+  if (creator) filters.creator = 'eq.' + creator;
+  // PostgREST imatch maps to a case-insensitive PostgreSQL regex. Search text
+  // is a literal substring, including any metacharacters the visitor enters.
+  if (search) filters.catalog_title = 'imatch.' + search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const { rows, contentRange } = await readRows(receiptIssuer, filters, limit + 1, true, true);
+  let previous = before;
+  for (const row of rows) {
+    if ((previous && BigInt(row.artwork_id) >= BigInt(previous)) ||
+        (artworkId && row.artwork_id !== artworkId) || (artworkIds && !artworkIds.includes(row.artwork_id)) ||
+        (creator && row.creator !== creator)) throw unavailable();
+    previous = row.artwork_id;
+  }
+  const range = /^(?:(0)-(\d+)|(\*))\/(\d+)$/.exec(contentRange || '');
+  if (!range || (rows.length === 0 ? !range[3] || Number(range[4]) !== 0 :
+    !range[1] || Number(range[2]) !== rows.length - 1 || Number(range[4]) < rows.length)) throw unavailable();
+  return { rows: rows.slice(0, limit), hasMore: Number(range[4]) > Math.min(rows.length, limit) };
 }
 
 export async function readOrdinaryReceiptPage(query) {
