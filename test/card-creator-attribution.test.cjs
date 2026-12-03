@@ -75,7 +75,7 @@ test('a valid creator address never renders as Unknown creator', () => {
   assert.notEqual(creatorLabel({ creator_id: CREATOR }), 'Unknown creator');
 });
 
-test('compact cards render Creator only — no First Collector or Owner lines', () => {
+test('compact media cards display creator attribution', () => {
   const api = loadDomCardRuntime();
   const card = api.createCardElement({
     id: 'v41:84532:7',
@@ -92,8 +92,6 @@ test('compact cards render Creator only — no First Collector or Owner lines', 
   const texts = body.children.map(child => child.textContent || '');
   assert.equal(texts.some(text => /First Collector|Owner/.test(text)), false);
   assert.equal(body.children[1].textContent, `Creator: 0x111111...111111`);
-  // The shared component itself carries no First Collector / Owner labels.
-  assert.doesNotMatch(source, /First Collector|'Owner'|"Owner"|Owner: /);
 });
 
 test('pre-mint and minted cards keep identical compact body structure', () => {

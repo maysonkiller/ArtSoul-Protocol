@@ -99,6 +99,23 @@ const cases = [
     }
 ];
 
+test('a minted registration without artwork media shows its verified sale and pending owner in both renderers', () => {
+    const { api } = getRuntime();
+    const artwork = {
+        id: 'v41:84532:1', artwork_id: '1', chain_id: 84532, source: 'ordinary_artwork_receipts',
+        core_address: '0x' + '1'.repeat(40), nft_address: '0x' + '2'.repeat(40), transaction_hash: '0x' + '3'.repeat(64),
+        creator: '0x' + '4'.repeat(40), auction_winner_address: '0x' + '5'.repeat(40), minted: true, token_id: '1', primary_sale_eth: '0.001'
+    };
+    for (const card of [api.createCardElement(artwork), api.ReactCard({ artwork })]) {
+        const text = textUnder(card);
+        assert.match(text, /Minted NFT #1/);
+        assert.match(text, /First Collector: 0x555555/);
+        assert.match(text, /Owner: Awaiting verification/);
+        assert.match(text, /Primary sale: 0\.001 test ETH/);
+        assert.doesNotMatch(text, /Not for sale|Asking price/);
+    }
+});
+
 test('Home retains the approved discovery-first promise', () => {
     assert.match(homeSource, /Art comes first/);
     assert.match(homeSource, /<h1\b[^>]*>\s*Discover a work and start its next chapter\s*<\/h1>/);
