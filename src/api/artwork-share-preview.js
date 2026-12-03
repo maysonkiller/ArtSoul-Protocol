@@ -1,6 +1,6 @@
 import publicArtworks from './routes/public/artworks.js';
 import { allowedArtworkUrl } from './safe-artwork-fetch.js';
-import { artworkShareDetails } from '../features/artwork/artwork-sharing.js';
+import { artworkShareDetails, artworkShareIssuer } from '../features/artwork/artwork-sharing.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -19,6 +19,7 @@ export function renderArtworkPreview(artwork) {
     return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)}</title><link rel="canonical" href="${escape(details.url)}">
+${artwork.core_address ? '<meta name="robots" content="noindex,follow">' : ''}
 <meta name="description" content="${escape(description)}">
 <meta property="og:type" content="website"><meta property="og:site_name" content="ArtSoul">
 <meta property="og:title" content="${escape(title)}"><meta property="og:description" content="${escape(description)}">
@@ -46,16 +47,30 @@ export function createArtworkPreviewHandler(readPublicArtwork = publicArtworks) 
         }
         const id = typeof req.query?.id === 'string' ? req.query.id : '';
         if (!/^(?:v41:(?:84532|11155111):)?[1-9]\d{0,77}$/.test(id)) return res.status(404).end();
+        const expectedId = id.startsWith('v41:') ? id : `v41:84532:${id}`;
+        const [, chain, number] = expectedId.split(':');
+        const scoped = Object.hasOwn(req.query, 'core_address') || Object.hasOwn(req.query, 'nft_address');
+        const issuer = scoped && artworkShareIssuer(req.query);
+        if (scoped && (!issuer || chain !== '84532' || BigInt(number) >= 2n ** 256n ||
+            (req.query.chain_id !== undefined && req.query.chain_id !== chain) ||
+            (req.query.artwork_id !== undefined && req.query.artwork_id !== number))) return res.status(404).end();
+        const query = scoped ? {chain_id:chain, artwork_id:number, ...issuer} : {id};
         let status = 500, body;
         // Always use the guest projection. A caller's staff cookie or action
         // query must never reveal hidden work to a social crawler.
-        await readPublicArtwork({method:'GET',query:{id},headers:{}}, {
+        await readPublicArtwork({method:'GET',query,headers:{}}, {
             setHeader() {}, status(value) { status=value; return this; },
             json(value) { body=value; return this; }
         });
-        if (status !== 200 || body?.success !== true) return res.status(503).end();
-        const expectedId = id.startsWith('v41:') ? id : `v41:84532:${id}`;
-        const artwork = body.data?.find(item => item.id === expectedId && item.moderation_hidden !== true);
+        if (scoped && status === 404) return res.status(404).end();
+        if (status !== 200 || body?.success !== true || !Array.isArray(body.data)) return res.status(503).end();
+        if (scoped && (!Array.isArray(body.suppressed_artwork_ids) || body.suppressed_artwork_ids.includes(expectedId) ||
+            body.data.length !== 1)) return res.status(404).end();
+        const artwork = body.data.find(item => item?.id === expectedId && item.moderation_hidden !== true);
+        if (scoped) {
+            const returned = artworkShareIssuer(artwork);
+            if (returned?.core_address !== issuer.core_address || returned.nft_address !== issuer.nft_address) return res.status(404).end();
+        }
         const html = artwork && renderArtworkPreview(artwork);
         if (!html) return res.status(404).end();
         return res.status(200).end(req.method === 'HEAD' ? '' : html);

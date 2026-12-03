@@ -1,13 +1,13 @@
 # ArtSoul Testnet Bug Report Template
 
 Use this template only when the
-[controlled-beta GitHub issue form](https://github.com/maysonkiller/ArtSoul-Protocol/issues/new?template=controlled-beta-bug.yml)
+[public testnet GitHub issue form](https://github.com/maysonkiller/ArtSoul-Protocol/issues/new?template=controlled-beta-bug.yml)
 is unavailable. Include as much detail as possible. Never include private keys,
 seed phrases, WalletConnect session topics, authenticated credentials, RPC URLs
 containing keys, database URLs, or service keys.
 
 Security, privacy, copyright, and suspected credential exposure must be sent
-privately through the beta invitation channel, not through a public issue.
+privately through [Help and contact](https://artsoulprotocol.com/docs-protocol#support).
 
 ## Summary
 

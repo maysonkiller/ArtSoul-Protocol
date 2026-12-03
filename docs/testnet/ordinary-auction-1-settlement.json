@@ -5,9 +5,17 @@
   "expectedCoreCodeHash": "0x4d18f0243cff1ef906a07a3517949045c6fe3a9e8b584e60bcbe7ad021bef54e",
   "expectedNftCodeHash": "0xcbff8b3bb46c10d150d5812846d5d8c990c0156215d5978b44e238a86d141bac",
   "auctionId": "1",
+  "registration": {
+    "artworkId": "1",
+    "creator": "0xe6d6658dd5013b30ab8ca9cbd667d0b5a5a1b215",
+    "transactionHash": "0xe6e6f19235b714814c40bb1ab20aebd4ff2408f17c9e8bc4f15e1e7ee391eacf",
+    "blockNumber": 63521080,
+    "logIndex": 2
+  },
   "blockNumber": 64039544,
   "blockHash": "0x6c4c76884da84b0af1db729a67e20d55ba6580814f1634e4788d5ee5d062cf90",
   "transactionHash": "0x07cd8c340164096abdf14f3762e0835254023b794ed7e5e2adfd567cf9864dfa",
+  "settlementLogIndex": 10,
   "mintBlockEvidence": {
     "previousBlockHash": "0xeb5bb4874c8dde84df485f109ee9f57063532b01aa1ba104eead34f7030b3892",
     "mintCoverage": { "before": "0", "after": "1" },

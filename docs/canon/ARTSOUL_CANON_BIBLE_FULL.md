@@ -192,7 +192,7 @@ Genesis confers status and belonging, never an economic edge:
 
 ## 8. Partner Collections
 
-Any individual author or project may create an ordinary artwork or design a collection. Authors may base the sale on a distinctive first work or a uniform-price auction of comparable editions. Free allowlist membership and a separate auction of mint reservations with public terms serve different purposes. Identity review and curated Partner status are independent of authoring eligibility. [Collection launch scope and implementation status](CONTRACT_REWORK_PLAN.md#collection-launches-on-artsoul)
+Any individual author or project may create an ordinary artwork or design a collection. Authors may base the sale on a distinctive first work or a uniform-price auction of comparable editions. Collection allowlist membership is free and tied to the eligible wallet. The author can set a disclosed price for the NFT itself. The December 3 founder decision excludes sales and resales of mint places from every release. Identity review and curated Partner status are independent of authoring eligibility. [Collection launch scope and implementation status](CONTRACT_REWORK_PLAN.md#collection-launches-on-artsoul)
 
 Partner collections use the same per-artwork floor system as normal artworks.
 

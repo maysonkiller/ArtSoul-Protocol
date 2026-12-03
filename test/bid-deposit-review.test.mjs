@@ -64,7 +64,7 @@ function harness({wallet = collector, value = '0,00001', highest = '', approved 
         placeBid: async (...args) => writes.push(args)
       }}
   };
-  vm.runInNewContext(['formatWeiToEth', 'requiredDepositForBidWei', 'placeBidOnce'].map(extract).join('\n'), scope);
+  vm.runInNewContext(['formatWeiToEth', 'requiredDepositForBidWei', 'getAuctionActionContext', 'placeBidOnce'].map(extract).join('\n'), scope);
   return {scope, notices, writes, reviews, quote: () => quoted};
 }
 
@@ -89,6 +89,7 @@ test('the bid review uses the contract deposit quote, exact normalized amount an
   assert.equal(h.writes[0][1], '0.00001');
   assert.equal(h.writes[0][2].expectedWallet, collector);
   assert.equal(h.writes[0][2].expectedChainId, 84532);
+  assert.equal(h.writes[0][2].expectedArtworkId, '28');
 });
 
 test('cancelling the review sends no transaction and retains the input', async () => {

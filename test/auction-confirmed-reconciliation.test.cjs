@@ -82,6 +82,44 @@ function client({ store = new Map(), time = clock(), reply = () => ({ data: [] }
   return { db: window.ArtSoulDB, requests, events, store, time, window };
 }
 
+test('a qualified artwork link reads the same issued work and receipt throughout, even with a cached twin', async () => {
+  const issuer = { core_address: CORE, nft_address: CREATOR };
+  const work = row({ ...issuer, transaction_hash: HASH, block_number: 50, registration_log_index: 2 });
+  let card = work;
+  const registration = { type: 'artwork_registered', transaction_hash: HASH, block_number: 50, log_index: 2 };
+  let event = registration;
+  const api = client({ reply: url => url.pathname.endsWith('/artwork-provenance')
+    ? { success: true, events: [event], complete: true, chain_id: CHAIN, artwork_id: '28', ...issuer }
+    : { success: true, data: [card] } });
+  api.db.recordConfirmedAuction(confirmed());
+  const urlApi = { window: {}, URLSearchParams };
+  vm.runInNewContext(fs.readFileSync('src/ui/artwork-url.js', 'utf8'), urlApi);
+  const links = urlApi.window.ArtSoulArtworkUrl;
+  const location = new URL(links.artworkPath(work.id, work), 'https://artsoul.example');
+  const args = [links.currentArtworkId(location), links.currentArtworkIssuer(location)];
+  const displayed = await api.db.getArtwork(...args);
+  assert.equal(displayed.auction_id, '62');
+  assert.equal(displayed.pending_auction_sync, undefined);
+  assert.equal((await api.db.getArtworkProvenance(displayed)).events[0].transaction_hash, HASH);
+  assert.deepEqual(api.requests.map(({ url }) => url.pathname), ['/api/public/artworks', '/api/public/artwork-provenance']);
+  for (const { url } of api.requests) {
+    assert.equal(url.searchParams.get('core_address'), CORE);
+    assert.equal(url.searchParams.get('nft_address'), CREATOR);
+    assert.equal(url.searchParams.get('artwork_id'), '28');
+  }
+  event = { ...registration, transaction_hash: REPLACEMENT_HASH };
+  assert.equal(await api.db.getArtworkProvenance(displayed), null);
+  for (card of [row(), { ...work, core_address: CREATOR }, { ...work, artwork_id: '29' },
+    { ...work, registration_log_index: null }, { ...work, transaction_hash: '0x1' }]) {
+    await assert.rejects(() => api.db.getArtwork(...args), { code: 'ARTWORK_READ_UNAVAILABLE' });
+  }
+  const before = api.requests.length;
+  for (const search of ['?core_address=' + CORE, location.search + '&core_address=' + CORE]) {
+    await assert.rejects(() => api.db.getArtwork(work.id, links.currentArtworkIssuer({ search })));
+  }
+  assert.equal(api.requests.length, before);
+});
+
 test('a confirmed re-auction replaces the stale previous round without changing indexed provenance', () => {
   const { db } = client();
   db.recordConfirmedAuction(confirmed({ patch: {
@@ -349,6 +387,18 @@ function adapter({ tx, recordError, eventName = 'AuctionCreated' } = {}) {
   const receipt = { status: 1, hash: HASH, blockNumber: 100, logs: [{ ...encoded, address: CORE }] };
   return { api, records, receipt };
 }
+
+test('only one event from the submitted Core identifies a registration or auction', async () => {
+  const { api, receipt } = adapter();
+  const submittedCore = api.coreContract;
+  const log = receipt.logs[0];
+  const otherLog = { ...log, address: CREATOR };
+  assert.equal(await api.waitForEvent({ logs: [otherLog] }, 'AuctionCreated'), null);
+  assert.equal(await api.waitForEvent({ logs: [log, log] }, 'AuctionCreated'), null);
+  api.coreContract = { ...submittedCore, getAddress: async () => CREATOR };
+  const event = await api.waitForEvent({ logs: [otherLog, log] }, 'AuctionCreated', submittedCore);
+  assert.equal(event.args.auctionId, 63n);
+});
 
 test('submitting an auction does not publish receipt state before a successful confirmation', async () => {
   const pending = deferred();
@@ -630,7 +680,7 @@ test('open artwork applies repricing and cancellation before a slow refresh can 
   const source = fs.readFileSync('src/entries/artwork.jsx','utf8');
   const marker = source.indexOf('let stopReceiptRefresh = () => {};');
   const start = source.lastIndexOf('useEffect(() => {', marker);
-  const end = source.indexOf('}, [artworkId]);', marker) + '}, [artworkId]);'.length;
+  const end = source.indexOf('}, [artworkId, issuerView]);', marker) + '}, [artworkId, issuerView]);'.length;
   assert.ok(start >= 0 && end > start, 'the artwork receipt listener is present');
   for (const active of [true,false]) {
     const {db} = client();
@@ -639,7 +689,7 @@ test('open artwork applies repricing and cancellation before a slow refresh can 
     const listeners = new Map();
     vm.runInNewContext(source.slice(start, end), {
       window: {ArtSoulDB:db, addEventListener: (name, listener) => listeners.set(name, listener)},
-      artworkId: '28', artworkSnapshotRef: {current:displayed},
+      artworkId: '28', issuerView: false, artworkSnapshotRef: {current:displayed},
       artworkLoadSequenceRef: {current:0}, setRefreshError() {},
       useEffect: effect => effect(),
       setArtwork(update) { displayed = typeof update === 'function' ? update(displayed) : update; },

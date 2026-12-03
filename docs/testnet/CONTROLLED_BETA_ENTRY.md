@@ -1,4 +1,24 @@
-# ArtSoul Controlled Beta Entry
+# ArtSoul Base Sepolia testnet entry
+
+## Open public testnet entry
+
+**Public invitation status on December 2, 2026: HOLD.** The founder approved direct public entry once the release works through the normal website. Anyone can choose an available journey. A private cohort, individual assignment and a seven-day pilot are no longer prerequisites. No launch time has been announced.
+
+The release operator records the build, network, issuer addresses, UTC decision time and links to the following evidence before changing the status to open.
+
+- A fresh visitor can find the first visit guide, select a role, use a test wallet on desktop or mobile, return from the wallet and see the confirmed result.
+- On the public release, the wallet, catalog and continuously running indexer agree on the accepted Core and paired NFT. Check publication, bidding, settlement and mint, outbid refund or withdrawal, ownership and any advertised resale. Older issuer-qualified records and existing withdrawal paths remain accessible.
+- For each advertised collection format, an ordinary author account can publish through the website and a separate buyer account can complete the advertised auction or mint. The release team can exercise both roles. A design saved locally demonstrates drafting only. Hold the full-feature invitation until collection publishing has end-to-end evidence.
+- The operator has checked the public help and private reporting routes, monitoring and recovery, reviewed open defects and recorded zero open P1s. If a wallet recipient, amount or ownership record disagrees with the verified release, pause the affected journey and update the status page.
+
+When these checks pass, update the [public status and participant guide](https://artsoulprotocol.com/docs-protocol#public-testnet) with the accepted network, issuer pair and available actions before sharing the [invitation](pilot-campaign/invitations.md). Participants use test ETH only. Base mainnet deployment and Genesis eligibility have separate requirements. [Participant checklist](pilot-campaign/README.md) · [Operator checks](pilot-campaign/operator-week.md#before-inviting-anyone)
+
+## Archived controlled-beta record
+
+The material below retains the October and November decisions, links and rehearsal evidence. Its cohort and scheduling instructions applied to the earlier plan. The December 2 entry criteria above govern the public release.
+
+<details>
+<summary>October and November controlled-beta evidence</summary>
 
 Window status reviewed November 18, 2026.
 
@@ -342,3 +362,5 @@ Decision notes:
 
 A beta-window GO is permitted only when every operator checklist item is evidenced and no P1
 issue is open. Any missing evidence means NO-GO.
+
+</details>

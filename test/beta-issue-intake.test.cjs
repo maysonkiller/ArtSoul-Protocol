@@ -21,7 +21,7 @@ const config = read('config.yml');
 const runbook = fs.readFileSync(path.join(root, 'docs', 'runbooks', 'B4_BETA_DEFECT_TRIAGE.md'), 'utf8');
 
 test('a report has somewhere to go that is not the defect form', () => {
-  assert.match(change, /^name: Controlled beta change request$/m);
+  assert.match(change, /^name: Public testnet change request$/m);
   assert.match(change, /This form is for "it should be different", not "it is broken"/);
   // And the defect form is not the fallback for everything, because blank
   // issues are off.

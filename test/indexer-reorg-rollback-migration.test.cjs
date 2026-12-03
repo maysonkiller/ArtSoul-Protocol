@@ -54,7 +54,7 @@ test('migration 014 deletes outbox references before their contract events', () 
   assert.ok(contractEventsIndex > outboxIndex, 'contract events are deleted after outbox correlation lookups');
 });
 
-test('the tracked migration sequence and setup entry include migrations 014 through 024', async () => {
+test('the tracked migration sequence and setup entry include migrations 014 through 025', async () => {
   const { listIndexerMigrations } = await import('../scripts/apply-migrations.js');
   const migrations = listIndexerMigrations();
   const setupSql = fs.readFileSync(
@@ -64,7 +64,7 @@ test('the tracked migration sequence and setup entry include migrations 014 thro
 
   assert.deepEqual(
     migrations.map(migration => migration.number),
-    Array.from({ length: 24 }, (_, i) => i + 1)
+    Array.from({ length: 25 }, (_, i) => i + 1)
   );
   assert.match(setupSql, /014_schema_aware_reorg_rollback\.sql/);
   assert.match(setupSql, /015_public_metrics_projection\.sql/);
@@ -77,4 +77,5 @@ test('the tracked migration sequence and setup entry include migrations 014 thro
   assert.match(setupSql, /022_ordinary_registrations\.sql/);
   assert.match(setupSql, /023_ordinary_primary_credits\.sql/);
   assert.match(setupSql, /024_ordinary_nft_history\.sql/);
+  assert.match(setupSql, /025_ordinary_registration_ranges\.sql/);
 });

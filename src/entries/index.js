@@ -331,7 +331,7 @@ let morphActive = false;
 
                 const card = document.createElement('div');
                 card.className = 'artwork-card';
-                card.onclick = () => viewArtwork(art.id);
+                card.onclick = () => viewArtwork(art.id, art);
 
                 // Image container with media type detection
                 const imgContainer = document.createElement('div');
@@ -471,8 +471,8 @@ let morphActive = false;
             });
         }
 
-        function viewArtwork(id) {
-            window.location.href = window.ArtSoulArtworkUrl.artworkPath(id);
+        function viewArtwork(id, artwork) {
+            window.location.href = window.ArtSoulArtworkUrl.artworkPath(id, artwork);
         }
 
         function normalizeProtocolArtworkId(value) {
@@ -773,7 +773,7 @@ let morphActive = false;
                         const canonicalV41Id = art.canonical_v41_id || canonicalV41IdForPendingArtwork(art);
                         const card = document.createElement(art.source === 'pending_indexer' && !canonicalV41Id ? 'div' : 'a');
                         if (art.source !== 'pending_indexer' || canonicalV41Id) {
-                            card.href = window.ArtSoulArtworkUrl.artworkPath(canonicalV41Id || art.id);
+                            card.href = window.ArtSoulArtworkUrl.artworkPath(canonicalV41Id || art.id, art);
                         }
                         card.className = 'card rounded-xl overflow-hidden';
 

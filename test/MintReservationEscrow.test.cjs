@@ -8,7 +8,7 @@ const premium = eth('0.1');
 const resalePrice = eth('0.15');
 const mintPrice = eth('0.8');
 
-describe('Mint reservation escrow on the disposable EVM', function () {
+describe('Retired mint reservation fixture on the disposable EVM', function () {
     this.timeout(90000);
     let provider, creator, original, buyer, other, recipient, protocol, fixture, auctionStart, auctionEnd;
 
@@ -78,6 +78,16 @@ describe('Mint reservation escrow on the disposable EVM', function () {
         provider = new ethers.BrowserProvider(network.provider, undefined, { cacheTimeout: -1 });
         provider.pollingInterval = 10;
         [creator, original, buyer, other, recipient, protocol] = await provider.listAccounts();
+    });
+
+    it('keeps the retired implementation outside the public collection template and runtime checks', async () => {
+        const {reviewedCollectionCode} = await import('../src/api/collection-frame-runtime.js');
+        const {reviewedDeploymentArtifact} = await import('../src/features/collections/deployment-wallet.js');
+        const artifact = await artifacts.readArtifact('MintReservationFixture');
+        const retired = await deployFixture(2, 12, 0n);
+        assert.equal(reviewedCollectionCode(await provider.getCode(retired.target)), null);
+        await assert.rejects(reviewedDeploymentArtifact('CollectionLaunch', () => artifact), /reviewed build/);
+        await assert.rejects(reviewedDeploymentArtifact('MintReservationFixture', () => artifact), /reviewed build/);
     });
 
     it('locks exactly a funded auction and a separately priced public phase, including a zero additional holder payment', async () => {

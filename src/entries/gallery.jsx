@@ -1,5 +1,6 @@
 import { React, createRoot } from './react-runtime.js';
 import { CardGridSkeleton } from './loading-skeletons.jsx';
+import { RegistrationRecords, sameGalleryRegistration } from '../features/discovery/registration-records.jsx';
 import '../ui/components/artwork-player.js';
 import { useAuctionExpiry } from '../features/auction/use-auction-expiry.js';
 import '../../supabase-client.js';
@@ -40,6 +41,7 @@ const { useState, useEffect, useMemo, useRef } = React;
         function GalleryPage() {
             const [theme, setTheme] = useState(() => window.ThemeSync?.getTheme() || 'classic');
             const [artworkCorpus, setArtworkCorpus] = useState(null);
+            const [registrations, setRegistrations] = useState([]);
             const [loading, setLoading] = useState(true);
             const [loadError, setLoadError] = useState(false);
             const [failedMedia, setFailedMedia] = useState(() => new Map());
@@ -79,6 +81,25 @@ const { useState, useEffect, useMemo, useRef } = React;
             );
             const failedPreviewCount = matchedArtworks.length - filteredArtworks.length;
             const artworkNoun = filteredArtworks.length === 1 ? 'artwork' : 'artworks';
+            const visibleGalleryCards = filteredArtworks.filter(artwork => !window.ArtSoulArtworkCard?.isHidden?.(artwork));
+            const rememberRegistrations = React.useCallback(page => {
+                const byId = new Map((artworkCorpus || []).map(card => [card.id, card]));
+                setRegistrations(previous => {
+                    const matched = new Map();
+                    for (const row of [...previous, ...page]) {
+                        const card = byId.get(row.id);
+                        if (card && sameGalleryRegistration(card, row)) matched.set(row.id, row);
+                    }
+                    return [...matched.values()];
+                });
+            }, [artworkCorpus]);
+
+            function galleryArtworkHref(artwork) {
+                const receipt = registrations.find(row => row.core_address === artworkCorpus?.receipt_catalog?.core_address &&
+                    row.nft_address === artworkCorpus?.receipt_catalog?.nft_address && sameGalleryRegistration(artwork, row));
+                return receipt ? window.ArtSoulArtworkUrl.artworkPath(receipt.id, receipt) :
+                    window.ArtSoulArtworkCard?.detailHref?.(artwork) || window.ArtSoulArtworkUrl.artworkPath(artwork.id, artwork);
+            }
 
             function previewUrl(artwork) {
                 return window.ArtSoulArtworkCard?.mediaUrl?.(artwork) || artwork.file_url;
@@ -408,6 +429,8 @@ const { useState, useEffect, useMemo, useRef } = React;
             return (
                 <>
                         <div data-visit-slot="gallery-filter" hidden />
+                        {artworkCorpus?.receipt_catalog && activeTab === 'all' && !hasActiveFilters() && sortBy === 'discovery' &&
+                            <RegistrationRecords issuer={artworkCorpus.receipt_catalog} galleryCards={visibleGalleryCards} onRegistrations={rememberRegistrations} />}
                         {/* Filters */}
                         <div className="gallery-filter-panel rounded-xl">
                             <div className="gallery-tab-row" ref={galleryTabsRef} role="group" aria-label="Artwork categories">
@@ -615,8 +638,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                             </div>
                         ) : (
                             <div className="gallery-results-grid">
-                                {filteredArtworks
-                                    .filter(artwork => !window.ArtSoulArtworkCard?.isHidden?.(artwork))
+                                {visibleGalleryCards
                                     .map(artwork => {
                                     const SharedArtworkCard = window.ArtSoulArtworkCard?.ReactCard;
                                     if (SharedArtworkCard) {
@@ -629,7 +651,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                                                 minimal={true}
                                                 surface="gallery"
                                                 onMediaUnavailable={hideFailedPreview}
-                                                href={window.ArtSoulArtworkCard.detailHref(artwork)}
+                                                href={galleryArtworkHref(artwork)}
                                                 actions={isGlobalSearch ? (
                                                     <span
                                                         className="inline-flex rounded-full px-2 py-1 text-xs font-semibold uppercase tracking-wide"
@@ -648,7 +670,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                                     return (
                                     <div
                                         key={artwork.id}
-                                        onClick={() => window.location.href = window.ArtSoulArtworkUrl.artworkPath(artwork.id)}
+                                        onClick={() => window.location.href = galleryArtworkHref(artwork)}
                                         className="rounded-xl overflow-hidden cursor-pointer transition-all hover:scale-105 flex flex-col h-full"
                                         style={{
                                             background: isClassic ? 'rgba(232, 227, 213, 0.03)' : 'rgba(var(--c-accent-rgb), 0.05)',

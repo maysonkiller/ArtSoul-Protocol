@@ -41,7 +41,7 @@ async function components(runtime = React, bindings = {}) {
 
 test('shared documentation preserves every section ID, title and its original order', async () => {
   const {sections} = await components();
-  assert.deepEqual(sections.filter(section => !['collection-verification', 'nft-frames', 'roadmap', 'genesis-grants', 'support'].includes(section.id))
+  assert.deepEqual(sections.filter(section => !['public-testnet', 'collection-verification', 'nft-frames', 'roadmap', 'genesis-grants', 'support'].includes(section.id))
     .map(section => [section.id, section.title]), original.map(([id, title]) => [id, title]));
   assert.equal(new Set(sections.map(section => section.id)).size, sections.length);
   const data = fs.readFileSync('src/content/protocol-docs.js', 'utf8');
@@ -56,6 +56,24 @@ test('original documentation sections retain their rendered content', async () =
       section.blocks.map((block, key) => React.createElement(Block, {block, key}))));
     assert.equal(createHash('sha256').update(html).digest('hex'), expected, id);
   }
+});
+
+test('the public invitation opens the current readiness section for any visitor', async () => {
+  const {searchSiteContent} = await import('../src/features/search/site-content-search.js');
+  const {sections, Section} = await components();
+  const section = sections.find(item => item.id === 'public-testnet');
+  const html = renderToStaticMarkup(React.createElement(Section, {section, isOpen: true}));
+  assert.match(html, /invitation is being prepared/);
+  assert.match(html, /anyone can join on Base Sepolia using test ETH/);
+  assert.match(html, /collection draft in this browser/);
+  assert.match(html, /Testnet activity does not count towards mainnet Genesis eligibility/);
+  assert.match(html, /Joining a collection allowlist is always free/);
+  assert.match(html, /Eligibility stays with the approved wallet/);
+  assert.match(html, /review the price of the NFT and the network gas/);
+  assert.ok(searchSiteContent('public testnet access', 'docs').docs.items.some(item => item.url === '/docs-protocol#public-testnet'));
+  const h = await harness('#public-testnet');
+  h.render();
+  assert.equal(h.values[0]['public-testnet'], true);
 });
 
 test('the public guide offers local self-help, private reporting and a user-initiated email draft', async () => {

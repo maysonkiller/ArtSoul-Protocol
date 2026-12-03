@@ -36,7 +36,8 @@ const features = [
   'public_artwork_search', 'public_artwork_search_current_round', 'profile_layouts', 'auction_notifications', 'auction_notification_lifecycle',
   'auction_notification_reminders', 'notification_summary', 'notification_inbox_removal',
   '20261029212603_notification_reorg_identity', '20261029220854_recovery_cache_obligation',
-  '20261101120000_nft_transfer_coverage', '20261101130000_verified_nft_owners', '20261101140000_verified_nft_history'
+  '20261101120000_nft_transfer_coverage', '20261101130000_verified_nft_owners', '20261101140000_verified_nft_history',
+  '20261202125829_ordinary_public_artwork_receipts', '20261203000100_ordinary_worker_status'
 ];
 // These tables deliberately accept writes only through protected RPCs.
 const rpcOnly = [
@@ -106,7 +107,7 @@ test('Data API migrations work without implicit table or sequence grants (Postgr
   for (const migration of listIndexerMigrations()) query(migration.sql);
   await t.test('ordinary issuer and sale evidence has no effective Data API table privileges', () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
-      for (const table of ['ordinary_issuers', 'ordinary_settlements', 'ordinary_runner_up_observations', 'ordinary_resale_purchases', 'ordinary_registrations', 'ordinary_primary_credits', 'ordinary_nft_ranges', 'ordinary_nft_transfers']) {
+      for (const table of ['ordinary_issuers', 'ordinary_settlements', 'ordinary_runner_up_observations', 'ordinary_resale_purchases', 'ordinary_registrations', 'ordinary_registration_ranges', 'ordinary_primary_credits', 'ordinary_nft_ranges', 'ordinary_nft_transfers']) {
         assert.equal(query(`SELECT has_table_privilege('${role}', 'artsoul_private.${table}',
           'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN');`), 'f', `${role}: ${table}`);
       }
@@ -154,6 +155,17 @@ test('Data API migrations work without implicit table or sequence grants (Postgr
     query(noImplicitGrants);
     query(fs.readFileSync(`sql/migrations/${name}.sql`, 'utf8'));
   }
+  await t.test('only server reads can access ordinary receipt and health projections', () => {
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      assert.equal(query(`SELECT has_table_privilege('${role}','artsoul_private.ordinary_worker_status',
+        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')`), 'f');
+      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint']) {
+        assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','SELECT')`), role === 'service_role' ? 't' : 'f');
+        assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','INSERT,UPDATE,DELETE')`), 'f');
+      }
+    }
+    assert.equal(query("SELECT relrowsecurity FROM pg_class WHERE oid='artsoul_private.ordinary_worker_status'::regclass"), 't');
+  });
   await t.test('the appearance setting checks the staff and authority revisions in the write transaction', () => {
     query(fs.readFileSync('test/fixtures/aura-border-setting.sql', 'utf8'));
   });

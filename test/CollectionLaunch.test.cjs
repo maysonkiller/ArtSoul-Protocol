@@ -26,6 +26,20 @@ function phase(overrides = {}) {
   return {kind: 0, start, end: start + 100, allocation: 10, walletLimit: 10, price: eth('0.01'), merkleRoot: ZERO,
     enabled: true, rollover: false, priceSource: 0, fallbackEnabled: false, fallbackPrice: 0, ...overrides};
 }
+async function installRegistry(rpc) {
+  const {rehearsalCore, rehearsalCoreHash, rehearsalProtocolTreasury} = await import('../src/config/base-sepolia-rehearsal.js');
+  const {rehearsalNft} = await import('../scripts/rehearsal-review/deployment.mjs');
+  const fields = {protocolTreasury: rehearsalProtocolTreasury, ecosystemTreasury: '0x3fe14c4D6CAAA783ad1Ed0421B5d2cb9ec110597',
+    adminSecurity: '0x9D83e47aDEb4b8924FF1563d900D10F8FE5c1c59', nft: rehearsalNft, refundBatchLimit: 8, refundTransferGas: 30000};
+  const core = await artifacts.readArtifact('OrdinaryPayoutMarket');
+  const runtime = ethers.getBytes(core.deployedBytecode);
+  const layout = require('../docs/architecture/C1_ORDINARY_PAYOUT_STORAGE.json').contracts[core.sourceName + ':' + core.contractName];
+  for (const field of layout.immutables) for (const {start} of field.bytecodeReferences) {
+    runtime.set(ethers.getBytes(ethers.toBeHex(fields[field.name], 32)), start);
+  }
+  assert.equal(ethers.keccak256(runtime), rehearsalCoreHash);
+  await rpc('hardhat_setCode', [rehearsalCore, ethers.hexlify(runtime)]);
+}
 async function launch(max = 30) {
   const registry = await deploy('SettledArtworkSourceFixture');
   return deploy('CollectionLaunch', ['Fixture', 'FIX', 'ipfs://fixture/', max, creator.address, treasury.address, creator.address, 550, registry.target]);
@@ -63,10 +77,29 @@ describe('Additive Collection Launch security and accounting', function () {
 
   it('executes the collection builder exports for both public auction formats and verifies the original lock after mint', async () => {
     const {createFirstArtworkDraft, createAuctionMintDraft} = await import('../src/features/collections/launch-config.js');
-    const {preparePhaseCallReview, expectedPhaseCommitment} = await import('../src/features/collections/phase-call-review.js');
+    const {prepareDeploymentReview, preparePhaseCallReview, expectedPhaseCommitment} = await import('../src/features/collections/phase-call-review.js');
+    const {rehearsalCore, rehearsalProtocolTreasury} = await import('../src/config/base-sepolia-rehearsal.js');
+    const {collectionDeploymentRequest, estimateCollectionCreation, submitCollectionCreation, checkCollectionCreation} =
+      await import('../src/features/collections/deployment-wallet.js');
+    const {reviewNextCollectionPhase, submitNextCollectionPhase} = await import('../src/features/collections/phase-wallet.js');
+    const {verifyBuyerCollection, readBuyerMarket, reviewBuyerAction, submitBuyerAction, confirmBuyerAction} =
+      await import('../src/features/collections/buyer-market.js');
     const {readCollectionLockReceipt} = await import('../scripts/read-collection-opening-receipts.mjs');
     const rpc = (method, params) => network.provider.send(method, params);
     const chain = BigInt(await rpc('eth_chainId', []));
+    assert.equal(chain, 31337n);
+    await installRegistry(rpc);
+    // The wallet sees the rehearsal network. Transactions are mined exclusively in the disposable local chain.
+    async function walletRpc(method, params) {
+      if (method === 'eth_chainId') return '0x14a34';
+      if (method === 'eth_estimateGas' || method === 'eth_sendTransaction') {
+        assert.equal(params[0].chainId, '0x14a34');
+        return rpc(method, [{...params[0], chainId: ethers.toQuantity(chain)}]);
+      }
+      const result = await rpc(method, params);
+      if (method === 'eth_getTransactionByHash' && result) return {...result, chainId: '0x14a34'};
+      return result;
+    }
     for (const makeDraft of [createFirstArtworkDraft, createAuctionMintDraft]) {
       const draft = makeDraft();
       Object.assign(draft, {name: 'Studio', maxSupply: 4, description: 'A test series.', holderRights: 'Personal display.'});
@@ -76,21 +109,115 @@ describe('Additive Collection Launch security and accounting', function () {
       Object.assign(draft.phases[0], {allocation: 1, startAt: date(0), endAt: date(100)});
       draft.phases[0].pricing.priceEth = '0.000000000000000031';
       Object.assign(draft.phases[1], {allocation: 3, walletLimit: 2, startAt: date(100), endAt: date(200)});
-      const review = preparePhaseCallReview(JSON.stringify(draft));
-      const registry = await deploy('SettledArtworkSourceFixture');
-      const args = [draft.name, 'STU', draft.media.metadataBaseURI, draft.maxSupply, creator.address, treasury.address];
-      if (review.template === 'CollectionLaunch') args.push(creator.address, 0);
-      const collection = await deploy(review.template, [...args, registry.target]);
-      for (const phase of review.phases) await tx(creator.sendTransaction({to: collection.target, data: phase.data}));
-      const locked = await tx(creator.sendTransaction({to: collection.target, data: review.lock.data}));
+      draft.deploymentReview = {symbol: 'STU', creator: creator.address, royaltyReceiver: signers[4].address};
+      const review = prepareDeploymentReview(JSON.stringify(draft));
+      const artifact = await artifacts.readArtifact(review.template);
+      assert.deepEqual(review.constructorInputs.map(input => input.name),
+        artifact.abi.find(item => item.type === 'constructor').inputs.map(input => input.name));
+      const bundled = require('../public/collection-templates/base-sepolia/' + review.template + '.json');
+      assert.deepEqual(bundled, {constructor: artifact.abi.find(item => item.type === 'constructor'), bytecode: artifact.bytecode});
+      const request = await collectionDeploymentRequest(JSON.stringify(draft), () => bundled);
+      const estimate = await estimateCollectionCreation(request, walletRpc);
+      await assert.rejects(estimateCollectionCreation(request, rpc), /Select Base Sepolia/);
+      await assert.rejects(estimateCollectionCreation(request, (m,p) => m === 'eth_accounts' ? [signers[2].address] : walletRpc(m,p)), /Select the creator/);
+      await assert.rejects(submitCollectionCreation(request, {...estimate, nonce: '0xffff'}, walletRpc, () => assert.fail()), /another transaction/);
+      let recorded = false;
+      const hash = await submitCollectionCreation(request, estimate, walletRpc, () => { recorded = true; });
+      assert.ok(recorded);
+      const checked = await checkCollectionCreation(request, estimate.nonce, hash, walletRpc);
+      assert.equal(checked.status, 'created');
+      assert.equal(checked.address, estimate.address);
+      await assert.rejects(checkCollectionCreation({...request, tx: {...request.tx, data: '0xdead'}}, estimate.nonce, hash, walletRpc), /does not match/);
+      await assert.rejects(submitCollectionCreation(request, estimate, walletRpc, () => assert.fail()), /another transaction/);
+      const collection = new ethers.Contract(checked.address, artifact.abi, creator);
+      const readOnly = (m,p) => {
+        assert.ok(!['eth_accounts', 'eth_sendTransaction', 'eth_estimateGas'].includes(m));
+        return walletRpc(m,p);
+      };
+      const buyerView = await verifyBuyerCollection(checked.address, hash, readOnly, () => bundled);
+      assert.equal(buyerView.name, 'Studio');
+      await assert.rejects(verifyBuyerCollection(signers[2].address, hash, readOnly, () => bundled), /does not identify/);
+      await assert.rejects(readBuyerMarket(buyerView, readOnly), /locked two-phase launch/);
+      assert.equal(await collection.owner(), creator.address);
+      assert.equal(await collection.symbol(), 'STU');
+      assert.equal(await collection.protocolReceiver(), rehearsalProtocolTreasury);
+      assert.equal(await collection.marketplaceRegistry(), rehearsalCore);
+      const [royaltyReceiver, royalty] = await collection.royaltyInfo(1, 10000);
+      assert.equal(royaltyReceiver, review.template === 'CollectionLaunch' ? signers[4].address : creator.address);
+      assert.equal(royalty, BigInt(draft.creatorEarnings.bps));
+      const creation = {hash, nonce: estimate.nonce, address: checked.address};
+      const next = () => reviewNextCollectionPhase(request, creation, walletRpc);
+      const submit = action => submitNextCollectionPhase(request, creation, action, walletRpc, () => {});
+      await tx(collection.pause());
+      await assert.rejects(next(), /collection is paused/);
+      await tx(collection.unpause());
+      const noForgeSnapshot = await rpc('evm_snapshot', []);
+      await tx(collection.setForge(collection.target));
+      await assert.rejects(next(), /forge setting differs/);
+      await rpc('evm_revert', [noForgeSnapshot]);
+      await assert.rejects(reviewNextCollectionPhase(request, creation, async (m,p) => {
+        const answer = await walletRpc(m,p);
+        return m === 'eth_getBlockByNumber' && p[0] === 'latest' ? {...answer,timestamp:ethers.toQuantity(openingStart)} : answer;
+      }), /opening time has passed/);
+      const firstAction = await next();
+      assert.equal(firstAction.index, 0);
+      assert.equal(firstAction.tx.data, review.phases[0].data);
+      await assert.rejects(reviewNextCollectionPhase(request, creation, (m,p) => m === 'eth_accounts' ? [signers[2].address] : walletRpc(m,p)), /current owner/);
+      await assert.rejects(reviewNextCollectionPhase(request, creation, (m,p) => m === 'eth_getTransactionCount' && p[1] === 'pending' ? '0xffff' : walletRpc(m,p)), /transaction is pending/);
+      await submit(firstAction);
+      await assert.rejects(submit(firstAction), /changed/);
+      const changed = structuredClone(draft);
+      changed.phases[0].pricing.priceEth = '0.000000000000000050';
+      const other = await collectionDeploymentRequest(JSON.stringify(changed), () => bundled);
+      await assert.rejects(reviewNextCollectionPhase(other, creation, walletRpc), /differs from this draft/);
+      // Reconstruct from the original stored draft after only the first confirmation.
+      const resumed = await collectionDeploymentRequest(JSON.stringify(draft), () => bundled);
+      const secondAction = await reviewNextCollectionPhase(resumed, creation, walletRpc);
+      assert.equal(secondAction.index, 1);
+      assert.equal(secondAction.tx.data, review.phases[1].data);
+      await submit(secondAction);
+      const lockAction = await next();
+      assert.equal(lockAction.status, 'lock');
+      assert.equal(lockAction.tx.data, review.lock.data);
+      const locked = await provider.getTransactionReceipt(await submit(lockAction));
+      assert.deepEqual(await next(), {status:'locked',index:2});
+      await assert.rejects(submit(lockAction), /changed/);
+      assert.equal((await readBuyerMarket(buyerView, readOnly)).bidding, false);
+      await assert.rejects(readBuyerMarket(buyerView, rpc), /Select Base Sepolia/);
+      await assert.rejects(readBuyerMarket(buyerView, (m,p) => m === 'eth_getCode' ? '0x' : readOnly(m,p)), /locked two-phase launch/);
+      const useWallet = who => (m,p) => m === 'eth_accounts' ? [who.address] : walletRpc(m,p);
+      const execute = async (action, signer, price = '') => {
+        const wallet = useWallet(signer);
+        const plan = await reviewBuyerAction(buyerView, action, price, signer.address, wallet);
+        let asked = 0;
+        const proofHash = await submitBuyerAction(buyerView, plan, wallet, () => { asked++; });
+        assert.equal(asked, 1);
+        await assert.rejects(confirmBuyerAction(buyerView, {...plan,tx:{...plan.tx,nonce:'0xffff'}}, proofHash, readOnly), /does not match/);
+        const receipt = await confirmBuyerAction(buyerView, plan, proofHash, readOnly);
+        assert.equal(receipt.status, 'confirmed');
+        if (receipt.tokenId) assert.deepEqual([receipt.collector, receipt.owner], [signer.address, signer.address]);
+        return receipt;
+      };
+      const winner = signers[2], publicBuyer = signers[3], displaced = signers[4];
       await time(openingStart);
-      await tx(collection.connect(signers[2]).bid(0, {value: 420n}));
+      await assert.rejects(reviewBuyerAction(buyerView, 'bid', '1', winner.address, useWallet(displaced)), /account changed/);
+      await assert.rejects(reviewBuyerAction(buyerView, 'bid', ethers.formatEther(5n), winner.address, useWallet(winner)), /reserve/);
+      await execute('bid', displaced, ethers.formatEther(100n));
+      await execute('bid', winner, ethers.formatEther(420n));
+      await assert.rejects(reviewBuyerAction(buyerView, 'bid', '1', winner.address, useWallet(winner)), /unavailable/);
+      assert.equal((await readBuyerMarket(buyerView, readOnly, displaced.address)).credits, 100n);
+      await execute('withdraw', displaced);
+      assert.equal(await collection.credits(displaced.address), 0n);
       await time(openingStart + 105);
-      await tx(collection.finalizeAuction(0));
+      await execute('close', publicBuyer);
       assert.equal(await collection.mintPrice(1), 420n);
-      await tx(collection.connect(signers[2]).claimAuction(0, signers[3].address));
-      assert.equal(await collection.ownerOf(1), signers[3].address);
-      assert.equal(await collection.firstCollector(1), signers[2].address);
+      await assert.rejects(reviewBuyerAction(buyerView, 'claim', '', displaced.address, useWallet(displaced)), /unavailable/);
+      assert.equal((await execute('claim', winner)).tokenId, '1');
+      assert.equal(await collection.ownerOf(1), winner.address);
+      assert.equal(await collection.firstCollector(1), winner.address);
+      assert.equal((await execute('mint', publicBuyer)).tokenId, '2');
+      assert.equal(await collection.ownerOf(2), publicBuyer.address);
+      assert.equal(await collection.firstCollector(2), publicBuyer.address);
       const head = await rpc('eth_getBlockByNumber', ['latest', false]);
       const runtime = ethers.keccak256(await rpc('eth_getCode', [collection.target, 'latest']));
       const check = (phases, hash = locked.hash) => readCollectionLockReceipt(rpc, head, collection.target, runtime,
@@ -98,6 +225,69 @@ describe('Additive Collection Launch security and accounting', function () {
       assert.equal((await check(review.phases)).transactionHash, locked.hash);
       draft.phases[1].walletLimit = 1;
       await assert.rejects(check(preparePhaseCallReview(JSON.stringify(draft)).phases), /locked different phase terms/);
+    }
+  });
+
+  it('mints through the free membership flow and restores only an issuer-scoped proof', async () => {
+    const hre = require('hardhat');
+    const {createProvider} = require('hardhat/internal/core/providers/construction');
+    const evm = await createProvider({...hre.config, networks:{hardhat:{...hre.config.networks.hardhat, chainId:84532, forking:undefined}}}, 'hardhat', artifacts);
+    const rpc = (method,params) => evm.request({method,params});
+    const {createAllowlistMintDraft} = await import('../src/features/collections/launch-config.js');
+    const {individualAllowlistProof, readAllowlistManifest} = await import('../src/features/collections/allowlist.js');
+    const {collectionDeploymentRequest, bindCollectionAllowlist, estimateCollectionCreation, submitCollectionCreation} = await import('../src/features/collections/deployment-wallet.js');
+    const {reviewNextCollectionPhase, submitNextCollectionPhase} = await import('../src/features/collections/phase-wallet.js');
+    const {verifyBuyerCollection, readBuyerMarket, reviewBuyerAction, submitBuyerAction, confirmBuyerAction} = await import('../src/features/collections/buyer-market.js');
+    await installRegistry(rpc);
+    const [artist,member,other,third,outsider] = (await rpc('eth_accounts', [])).map(ethers.getAddress);
+    const signerRpc = who => (m,p) => m === 'eth_accounts' ? [who] : rpc(m,p);
+    const bundle = () => require('../public/collection-templates/base-sepolia/CollectionLaunch.json');
+    const draft = createAllowlistMintDraft();
+    Object.assign(draft,{name:'Studio',description:'Edition',holderRights:'Personal display',maxSupply:4});
+    draft.media.metadataBaseURI = 'ipfs://fixture/';
+    draft.deploymentReview = {symbol:'STU',creator:artist,royaltyReceiver:artist};
+    const phase = draft.phases[0];
+    phase.eligibility.memberText = [member+', 1',other+', 2',third+', 1'].join('\n');
+    for (const price of ['0','0.001']) {
+      const start = Number(BigInt((await rpc('eth_getBlockByNumber',['latest',false])).timestamp)) + 100;
+      Object.assign(phase,{allocation:4,walletLimit:2,startAt:new Date(start*1000).toISOString(),endAt:new Date((start+3600)*1000).toISOString()});
+      phase.pricing.priceEth = price;
+      const req = await collectionDeploymentRequest(JSON.stringify(draft), bundle);
+      assert.equal(req.review.phases[0].data, null);
+      const signer = signerRpc(artist);
+      const estimate = await estimateCollectionCreation(req, signer);
+      const hash = await submitCollectionCreation(req, estimate, signer, () => {});
+      const creation = {address:estimate.address, nonce:estimate.nonce, hash};
+      const bound = bindCollectionAllowlist(req, creation.address);
+      const manifest = bound.manifest;
+      const restored = readAllowlistManifest(JSON.stringify(manifest));
+      assert.equal(restored.collection, creation.address);
+      assert.throws(() => readAllowlistManifest(JSON.stringify({...manifest, members:manifest.members.slice(1)})), /complete original/);
+      const recovered = {...req,memberText:restored.memberText,manifestCollection:restored.collection,manifestRoot:restored.root};
+      assert.deepEqual(bindCollectionAllowlist(recovered, creation.address).manifest, manifest);
+      assert.throws(() => bindCollectionAllowlist(recovered, outsider), /different collection/);
+      await assert.rejects(estimateCollectionCreation(recovered, signer), /existing collection/);
+      const configure = async () => {
+        const next = await reviewNextCollectionPhase(req, creation, signer);
+        await submitNextCollectionPhase(req, creation, next, signer, () => {});
+      };
+      await configure();
+      await assert.rejects(reviewNextCollectionPhase({...req, memberText:member+', 1'}, creation, signer), /differs from this draft/);
+      await configure();
+      const identity = await verifyBuyerCollection(creation.address, hash, rpc, bundle);
+      assert.equal((await readBuyerMarket(identity,rpc)).mint.merkleRoot, manifest.root);
+      const proof = individualAllowlistProof(manifest,member);
+      await rpc('evm_setNextBlockTimestamp',[start]); await rpc('evm_mine',[]);
+      const review = (who,proof) => reviewBuyerAction(identity,'allowlist-mint','',who,signerRpc(who),proof);
+      await assert.rejects(review(outsider,proof), /different wallet/);
+      await assert.rejects(review(member,{...proof,allowance:2}), /do not match/);
+      await assert.rejects(review(member,{...proof,collection:outsider}), /different collection/);
+      const plan = await review(member,proof);
+      assert.equal(BigInt(plan.tx.value),ethers.parseEther(price));
+      const minted = await submitBuyerAction(identity,plan,signerRpc(member),() => {});
+      const receipt = await confirmBuyerAction(identity,plan,minted,rpc);
+      assert.deepEqual([receipt.status,receipt.tokenId,receipt.collector,receipt.owner],['confirmed','1',member,member]);
+      await assert.rejects(review(member,proof), /used/);
     }
   });
 
@@ -322,23 +512,37 @@ describe('Additive Collection Launch security and accounting', function () {
   });
 
   it('uses the lowest funded winning bid for both the auction editions and the linked public mint', async () => {
+    const {readEditionOpeningReceipts} = await import('../scripts/read-collection-opening-receipts.mjs');
     const collection = await configured([
       phase({kind: 2, allocation: 2, walletLimit: 1, price: eth('0.25')}),
       phase({start: start + 100, end: start + 200, allocation: 1, walletLimit: 1, price: 0, priceSource: 1})
     ], 3);
     const [highest, marginal, losing, publicBuyer, refundRecipient] = signers.slice(2, 7);
+    const height = await provider.getBlockNumber();
+    const [lock] = await collection.queryFilter(collection.filters.ConfigurationLocked(), height - 1, height);
     await tx(collection.connect(losing).bid(0, {value: eth('0.5')}));
     await tx(collection.connect(highest).bid(0, {value: eth('10')}));
-    await tx(collection.connect(marginal).bid(0, {value: eth('1')}));
+    const offered = await tx(collection.connect(marginal).bid(0, {value: eth('1')}));
     await time(start + 100);
-    await tx(collection.finalizeAuction(0));
+    const settled = await tx(collection.finalizeAuction(0));
     assert.equal((await collection.phase(0))[1].clearingPrice, eth('1'));
     assert.equal(await collection.mintPrice(1), eth('1'));
 
     await tx(collection.connect(highest).claimAuction(0, highest.address));
-    await tx(collection.connect(marginal).claimAuction(0, marginal.address));
+    const minted = await tx(collection.connect(marginal).claimAuction(0, refundRecipient.address));
     assert.equal(await collection.ownerOf(1), highest.address);
-    assert.equal(await collection.ownerOf(2), marginal.address);
+    assert.equal(await collection.ownerOf(2), refundRecipient.address);
+    const rpc = (method, params) => network.provider.send(method, params);
+    const head = await rpc('eth_getBlockByNumber', ['latest', false]);
+    const runtime = ethers.keccak256(await provider.getCode(collection.target));
+    const entry = await collection.bids(0, marginal.address);
+    const provenance = await readEditionOpeningReceipts(rpc, head, collection.target, runtime, {
+      tokenId: 2n, payer: await collection.firstCollector(2), recipient: refundRecipient.address, allocation: 2n,
+      reserve: eth('0.25'), bidAmount: entry.amount, sequence: entry.sequence,
+      lock: {blockNumber: lock.blockNumber, blockHash: lock.blockHash, transactionIndex: lock.transactionIndex, transactionHash: lock.transactionHash, logIndex: lock.index}
+    }, {bid: offered.hash, settlement: settled.hash, issuance: minted.hash});
+    assert.equal(provenance.unitPriceWei, eth('1').toString());
+    assert.equal(provenance.winners, 2);
     const publicSale = collection.connect(publicBuyer);
     await fail(publicSale.mintPhase(1, 1, 0, [], publicBuyer.address, {value: eth('10')}), 'IncorrectPayment');
     await tx(publicSale.mintPhase(1, 1, 0, [], publicBuyer.address, {value: eth('1')}));

@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import artworks from '../src/api/routes/public/artworks.js';
+import provenance from '../src/api/routes/public/artwork-provenance.js';
+
+const record = JSON.parse(await readFile(new URL('../docs/testnet/ordinary-auction-1-settlement.json', import.meta.url)));
+const reg = record.registration, mint = record.mintBlockEvidence;
+const query = { chain_id: '84532', core_address: record.coreAddress, nft_address: record.nftAddress, artwork_id: reg.artworkId };
+const registration = { ...query, chain_id: record.chainId, creator: reg.creator,
+  block_number: reg.blockNumber, log_index: reg.logIndex, transaction_hash: reg.transactionHash };
+const sale = { token_id: mint.tokenId, auction_id: record.auctionId, first_collector: mint.firstCollector,
+  price_wei: '1000000000000000', sale_hash: record.transactionHash, sale_block: record.blockNumber,
+  sale_log: record.settlementLogIndex, mint_log: mint.transferLogIndex, mint_time: '2026-11-26T22:00:00Z' };
+const emptySale = Object.fromEntries(Object.keys(sale).map(key => [key, null]));
+const invoke = async (handler, extra = {}, base = query) => {
+  const res = { headers: {}, setHeader(k,v) { this.headers[k] = v; }, status(code) { this.code = code; return this; },
+    json(body) { this.body = body; } };
+  await handler({ method: 'GET', query: { ...base, ...extra } }, res);
+  assert.equal(res.headers['Cache-Control'], 'private, no-store');
+  return res;
+};
+
+test('qualified read uses only visible ordinary receipts and preserves incomplete history', async t => {
+  const env = { ARTSOUL_ORDINARY_RECEIPTS_ENABLED: 'true', ARTSOUL_NFT_OWNERSHIP_ENABLED: 'false',
+    SUPABASE_URL: 'https://receipts.test', SUPABASE_SERVICE_ROLE_KEY: 'test' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => { for (const [k,v] of Object.entries(previous)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  let rows = [{ ...registration, ...sale }];
+  const mock = t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    assert.equal(url.origin + url.pathname, 'https://receipts.test/rest/v1/ordinary_artwork_receipts');
+    for (const [key,value] of Object.entries(query)) assert.equal(url.searchParams.get(key), 'eq.' + value);
+    assert.equal(url.searchParams.get('limit'), '2');
+    return Response.json(rows);
+  });
+  const card = await invoke(artworks);
+  assert.equal(card.code, 200);
+  assert.equal(card.body.data[0].mint_transaction_hash, record.transactionHash);
+  assert.equal(card.body.data[0].current_owner_address, null);
+  assert.equal((await invoke(artworks, { owner: mint.firstCollector })).code, 503);
+  const history = await invoke(provenance);
+  assert.equal(history.code, 200);
+  assert.deepEqual(history.body.roles, { creator_address: reg.creator, first_collector_address: mint.firstCollector, current_owner_address: null });
+  assert.deepEqual(history.body.events.map(e => [e.type, e.block_number, e.log_index]), [
+    ['artwork_registered',reg.blockNumber,reg.logIndex], ['settlement_completed',record.blockNumber,record.settlementLogIndex]
+  ]);
+  assert.equal(history.body.events[1].final_price, '0.001');
+  assert.equal(history.body.complete, false);
+  rows = [{ ...registration, ...emptySale }];
+  assert.equal((await invoke(artworks)).body.data[0].minted, null);
+  assert.equal((await invoke(provenance)).body.events.length, 1);
+  for (const invalid of [[{ ...registration, ...sale, core_address: mint.firstCollector }],
+    [{ ...registration, ...sale, mint_log: record.settlementLogIndex }], [{ ...registration, ...emptySale, sale_hash: record.transactionHash }]]) {
+    rows = invalid;
+    for (const handler of [artworks, provenance]) assert.equal((await invoke(handler)).code, 503);
+  }
+  rows = [];
+  for (const handler of [artworks, provenance]) assert.equal((await invoke(handler)).code, 404);
+  const before = mock.mock.callCount();
+  for (const handler of [artworks, provenance]) assert.equal((await invoke(handler, { nft_address: mint.firstCollector })).code, 404);
+  process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED = 'false';
+  for (const handler of [artworks, provenance]) assert.equal((await invoke(handler)).code, 404);
+  assert.equal(mock.mock.callCount(), before);
+});
+
+test('registration pages are issuer-scoped, bounded and ordered numerically even with a smaller server cap', async t => {
+  const env = { ARTSOUL_ORDINARY_RECEIPTS_ENABLED: 'true', ARTSOUL_NFT_OWNERSHIP_ENABLED: 'false',
+    SUPABASE_URL: 'https://receipts.test', SUPABASE_SERVICE_ROLE_KEY: 'test' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => { for (const [k,v] of Object.entries(previous)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  let cap = 7, malformed = false;
+  const ids = ['12','10','9','7','5','3','2','1'];
+  const mock = t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname !== '/rest/v1/ordinary_artwork_receipts') return Response.json([]);
+    assert.equal(url.pathname, '/rest/v1/ordinary_artwork_receipts');
+    assert.equal(url.searchParams.get('core_address'), 'eq.' + record.coreAddress);
+    assert.equal(url.searchParams.get('nft_address'), 'eq.' + record.nftAddress);
+    assert.equal(url.searchParams.get('order'), 'artwork_id.desc');
+    assert.equal(url.searchParams.get('limit'), '7');
+    assert.equal(options.headers.Prefer, 'count=estimated');
+    const cursor = url.searchParams.get('artwork_id')?.slice(3);
+    const visible = ids.filter(id => !cursor || BigInt(id) < BigInt(cursor));
+    const rows = visible.slice(0,cap).map(id => ({ ...registration, ...emptySale, artwork_id: id }));
+    if (malformed) rows.reverse();
+    return Response.json(rows, { headers: { 'Content-Range': `0-${rows.length - 1}/${visible.length}` } });
+  });
+  const list = extra => invoke(artworks, { view: 'registration_receipts', ...extra }, {});
+  const normal = await invoke(artworks, { limit: '200' }, {});
+  assert.equal(normal.code, 200);
+  assert.deepEqual(normal.body.receipt_catalog, { chain_id: record.chainId, core_address: record.coreAddress, nft_address: record.nftAddress });
+  assert.equal(normal.body.data.length, 0, 'issuer records never enter the legacy array');
+  const first = await list({});
+  assert.equal(first.code, 200);
+  assert.equal(first.body.next_before_artwork_id, '3');
+  assert.deepEqual(first.body.data.map(row => row.artwork_id), ids.slice(0,6));
+  const next = await list({ before_artwork_id: '3' });
+  assert.deepEqual(next.body.data.map(row => row.artwork_id), ['2','1']);
+  assert.equal(next.body.next_before_artwork_id, null);
+  cap = 2;
+  assert.equal((await list({})).body.next_before_artwork_id, '10');
+  malformed = true;
+  assert.equal((await list({})).code, 503);
+  const count = mock.mock.callCount();
+  for (const params of [{ before_artwork_id: '0' }, { before_artwork_id: ['3'] }, { core_address: record.coreAddress }]) {
+    assert.equal((await list(params)).code, 400);
+  }
+  process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED = 'false';
+  assert.equal((await list({})).code, 404);
+  assert.equal(mock.mock.callCount(), count);
+  assert.equal((await invoke(artworks, { limit: '200' }, {})).body.receipt_catalog, undefined);
+});

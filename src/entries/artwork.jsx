@@ -4,6 +4,7 @@ import { prepareAvatar, readPreparedAvatar, decodeImage } from '../features/artw
 import { readAIValuation, formatAIPrice } from '../features/artwork/ai-valuation-values.js';
 import { parseUserEthAmount } from '../features/auction/eth-amount.js';
 import { formatAuctionOpeningTerms, inspectAuctionCreation } from '../features/auction/auction-creation.js';
+import { RegisteredAuction } from '../features/auction/registered-auction.jsx';
 import { ArtistSupport } from '../features/artwork/artist-support.jsx';
 import '../features/artwork/artwork-dialogs.css';
 import '../ui/components/artwork-player.js';
@@ -436,6 +437,8 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
             const isClassic = theme === 'classic';
             const artworkId = window.ArtSoulArtworkUrl.currentArtworkId();
+            const requestedIssuer = window.ArtSoulArtworkUrl.currentArtworkIssuer();
+            const issuerView = Boolean(requestedIssuer || hasIssuer(artwork));
             // Set by the publish flow when it navigates here. The only thing
             // being waited for then is the indexer, which the branded mark names.
             const justPublished = (() => {
@@ -489,21 +492,18 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 return null;
             }
 
-            // Canon rule 13 / Phase A7: on-chain actions exist ONLY on Base
-            // Sepolia 84532. Any other resolved chain — legacy 11155111,
-            // mainnets 1/8453, arbitrary or missing chain evidence — fails
-            // closed while the artwork stays readable. getArtworkWriteChainId
-            // resolves the explicit chain id first, so an explicit non-84532
-            // chain_id always overrides a conflicting network label. This
-            // pure predicate gates BOTH action visibility and every
-            // click/submit handler.
+            function hasIssuer(row) {
+                return row && (Object.hasOwn(row, 'core_address') || Object.hasOwn(row, 'nft_address'));
+            }
+
             function isArtworkWriteChainSupported() {
-                return getArtworkWriteChainId() === 84532;
+                return !issuerView && getArtworkWriteChainId() === 84532 &&
+                    window.ArtSoulContracts?.isConfiguredPrototype?.() === true;
             }
 
             function ensureArtworkWriteEnabled() {
                 if (!isArtworkWriteChainSupported()) {
-                    alert('On-chain actions require Base Sepolia. This artwork record is readable, but write actions are disabled for it.');
+                    alert('Wallet actions require a matching Base Sepolia artwork and wallet configuration.');
                     return false;
                 }
                 return true;
@@ -554,7 +554,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             }
 
             async function loadPendingWithdrawal() {
-                if (!walletRenderState.settled || !connectedWalletAddress || releasedDepositCreditWei() === 0n) {
+                if (issuerView || !walletRenderState.settled || !connectedWalletAddress || releasedDepositCreditWei() === 0n) {
                     setWithdrawalState(current => current.status === 'success'
                         ? current
                         : { status: 'idle', amount: '0', message: '' });
@@ -647,11 +647,16 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     });
                 };
 
-                if (window.artsoulWalletStateSettled === true) {
+                if (window.ArtSoulContracts || window.artsoulWalletStateSettled === true) {
                     syncWalletRenderState();
                 }
+                // In the built page, the artwork entry can render before the wallet module.
+                window.addEventListener('DOMContentLoaded', syncWalletRenderState, { once: true });
                 window.addEventListener('artsoul:wallet-state-changed', syncWalletRenderState);
-                return () => window.removeEventListener('artsoul:wallet-state-changed', syncWalletRenderState);
+                return () => {
+                    window.removeEventListener('DOMContentLoaded', syncWalletRenderState);
+                    window.removeEventListener('artsoul:wallet-state-changed', syncWalletRenderState);
+                };
             }, []);
 
             useEffect(() => {
@@ -664,11 +669,11 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             useEffect(() => () => reauctionValuationControllerRef.current?.abort(), []);
 
             useEffect(() => {
-                if (!artwork || !walletRenderState.settled || auctionCreationCheckRef.current.autoOpened) return;
+                if (issuerView || !window.ArtSoulContracts || !artwork || !walletRenderState.settled || auctionCreationCheckRef.current.autoOpened) return;
                 if (new URLSearchParams(window.location.search).get('action') !== 'create-auction') return;
                 auctionCreationCheckRef.current.autoOpened = true;
                 void openNewAuctionModal();
-            }, [artwork, walletRenderState.settled]);
+            }, [artwork, walletRenderState]);
 
             useEffect(() => {
                 if (!isResaleModalOpen) return undefined;
@@ -696,7 +701,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             }, []);
 
             useEffect(() => {
-                if (!artwork || !cardActionsReady || cardActionOpenedRef.current) return;
+                if (issuerView || !artwork || !cardActionsReady || cardActionOpenedRef.current) return;
                 const action = new URLSearchParams(window.location.search).get('action');
                 if (!['report', 'donate'].includes(action)) return;
                 if (action === 'donate' && !walletRenderState.settled) return;
@@ -773,6 +778,15 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 }
 
                 return '';
+            }
+
+            function getAuctionActionContext(expectedWallet = connectedWalletAddress) {
+                return {
+                    idType: 'auction',
+                    expectedArtworkId: artwork.artwork_id || artwork.blockchain_id || '',
+                    expectedChainId: 84532,
+                    expectedWallet: expectedWallet || undefined
+                };
             }
 
             function hasProtocolId(value) {
@@ -1064,17 +1078,21 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 )) || 0n;
             }
 
-            function settlementPaymentNotice(auctionData) {
+            function settlementPaymentWei(auctionData) {
                 // Only the Core read supplies settlementPending and depositLocked together.
                 if (auctionData?.settlementPending && auctionData.depositLocked != null) {
                     const bid = getAuctionHighestBidWei(auctionData);
                     const locked = parseEthToWei(auctionData.depositLocked);
                     if (bid > 0n && locked !== null && locked >= 0n) {
-                        const due = bid > locked ? bid - locked : 0n;
-                        return `Payment due after deposit: ${formatWeiToEth(due)} test ETH. Gas is separate.`;
+                        return bid > locked ? bid - locked : 0n;
                     }
                 }
-                return 'Deposit details are unavailable. Review the payment amount and gas in your wallet.';
+                return null;
+            }
+
+            function settlementPaymentNotice(auctionData, due = settlementPaymentWei(auctionData)) {
+                return due === null ? 'Deposit details are unavailable. Review the payment amount and gas in your wallet.'
+                    : `Payment due after deposit: ${formatWeiToEth(due)} test ETH. Gas is separate.`;
             }
 
             function getAuctionStartingBidWei(auctionData) {
@@ -1267,7 +1285,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             // Live polling hits the light cursor endpoint (new bids only), not the
             // full projection — the projection is only fetched on page load.
             async function refreshLiveBidActivity() {
-                if (!isV41CompositeId || bidPollInFlightRef.current) return;
+                if (issuerView || !isV41CompositeId || bidPollInFlightRef.current) return;
 
                 const auctionActionId = getAuctionActionId();
                 if (!auctionActionId) return;
@@ -1454,7 +1472,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 const tokenId = artworkData?.token_id || artworkData?.tokenId;
                 if (!tokenId) return '';
 
-                const nftAddress = historyNetwork && window.ARTSOUL_CONTRACTS?.[historyNetwork.key]?.nft;
+                const nftAddress = historyNetwork && (artworkData.nft_address || window.ARTSOUL_CONTRACTS?.[historyNetwork.key]?.nft);
                 if (!/^0x[a-fA-F0-9]{40}$/.test(nftAddress || '') || /^0x0{40}$/i.test(nftAddress)) return '';
 
                 return `${historyNetwork.explorer}/token/${encodeURIComponent(nftAddress)}?a=${encodeURIComponent(tokenId)}`;
@@ -1816,6 +1834,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             }
 
             useEffect(() => {
+                if (issuerView) return;
                 let stopReceiptRefresh = () => {};
                 let receiptTarget = null;
                 const refresh = () => {
@@ -1867,7 +1886,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     stopReceiptRefresh();
                     artworkLoadSequenceRef.current++;
                 };
-            }, [artworkId]);
+            }, [artworkId, issuerView]);
 
             useEffect(() => {
                 if (!artwork?.pending_auction_sync) return;
@@ -1879,9 +1898,8 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
             async function loadArtwork() {
                 const sequence = ++artworkLoadSequenceRef.current;
                 const isCurrent = () => sequence === artworkLoadSequenceRef.current;
-                const hasIssuer = row => row && (Object.hasOwn(row, 'core_address') || Object.hasOwn(row, 'nft_address'));
                 // Legacy URLs identify only a chain and artwork number. A known issuer needs its own read.
-                const earlyProvenance = isV41CompositeId && !hasIssuer(artworkSnapshotRef.current)
+                const earlyProvenance = isV41CompositeId && !requestedIssuer && !hasIssuer(artworkSnapshotRef.current)
                     ? Promise.resolve().then(() => window.ArtSoulDB.getArtworkProvenance?.({
                         chain_id: v41CompositeId.chainId,
                         artwork_id: v41CompositeId.artworkId
@@ -1890,7 +1908,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 try {
                     console.log('[Artwork] Loading artwork:', artworkId);
                     // Load from Supabase
-                    const data = await window.ArtSoulDB.getArtwork(artworkId);
+                    const data = await window.ArtSoulDB.getArtwork(artworkId, requestedIssuer);
                     if (!isCurrent()) return false;
                     console.log('[Artwork] Loaded data:', data);
                     setError(null);
@@ -1904,7 +1922,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         ''
                     )));
                     let bidderProfilesPromise = Promise.resolve();
-                    if (isV41CompositeId) {
+                    if (isV41CompositeId && !hasIssuer(data)) {
                         // The projection itself is applied synchronously before
                         // bidder profile hydration begins. Profile names are
                         // supplementary and must not hold the artwork behind the
@@ -1990,7 +2008,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
                     const walletAddress = window.getCurrentWalletAddress?.();
                     const interactionPromise = (async () => {
-                        if (!walletAddress) return;
+                        if (!walletAddress || hasIssuer(data)) return;
                         try {
                             const [voteResult, discoveryResult] = await Promise.allSettled([
                                 isV41CompositeId
@@ -2048,7 +2066,8 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     })();
 
                     const contractPromise = (async () => {
-                        if (!window.ArtSoulContracts || !data.blockchain_id) return;
+                        if (requestedIssuer || hasIssuer(data) || !window.ArtSoulContracts || !data.blockchain_id) return;
+                        if (Number(data.chain_id) === 84532 && window.ArtSoulContracts.isConfiguredPrototype?.() !== true) return;
                         try {
                             const provider = await window.web3Modal?.getWalletProvider();
                             if (!provider) return;
@@ -2063,7 +2082,9 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                             const auctionActionId = hasProtocolId(chainArtwork.activeAuctionId)
                                 ? chainArtwork.activeAuctionId : getAuctionActionId(data, null);
                             if (!auctionActionId) return;
-                            const auctionData = await window.ArtSoulContracts.getAuction(auctionActionId);
+                            const auctionData = await window.ArtSoulContracts.getAuction(auctionActionId, {
+                                expectedArtworkId: data.artwork_id || data.blockchain_id
+                            });
                             if (!isCurrent() || Number(await provider.request({method: 'eth_chainId'})) !== chain) return;
                             if (auctionData && auctionData.seller !== '0x0000000000000000000000000000000000000000') {
                                 const identity = `${chain}:${data.artwork_id || data.blockchain_id}:${auctionData.auctionId}`;
@@ -2114,7 +2135,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     // A failed read cannot undo a loaded, receipt-confirmed
                     // state. A successful empty/hidden response still follows
                     // the normal unavailable-artwork path below.
-                    if (error?.code === 'ARTWORK_READ_UNAVAILABLE' && loadedArtworkIdRef.current === artworkId) {
+                    if (error?.code === 'ARTWORK_READ_UNAVAILABLE' && !requestedIssuer && loadedArtworkIdRef.current === artworkId) {
                         setRefreshError('Auction data could not be refreshed. Showing the last available state.');
                         setLoading(false);
                         return false;
@@ -2237,7 +2258,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     );
                     if (!confirmed) return;
                     await window.ArtSoulContracts.placeBid(auctionActionId, enteredBid.eth, {
-                        expectedWallet: liveWallet, expectedChainId: 84532,
+                        ...getAuctionActionContext(liveWallet),
                         onExtension: (oldEnd, newEnd, block) => setAuction(current => {
                             if (!current || current.ended || String(current.auctionId) !== String(auctionActionId) ||
                                 Number(current.chainId) !== 84532 || block < (current.auctionUpdatedBlock || 0) ||
@@ -2435,6 +2456,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
             async function endAuctionOnce() {
                 if (!ensureArtworkWriteEnabled()) return;
+                const actionContext = getAuctionActionContext();
                 const confirmed = await confirmAuctionAction(
                     'Record the auction close on Base Sepolia? Your wallet pays test network gas. A winning bid opens payment. A round without bids releases the work for another auction.',
                     'End Expired Auction'
@@ -2457,10 +2479,10 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     await window.ArtSoulContracts.init(provider);
 
                     // Get auction details to find the winner
-                    const auctionData = await window.ArtSoulContracts.getAuction(auctionActionId);
+                    const auctionData = await window.ArtSoulContracts.getAuction(auctionActionId, actionContext);
 
                     // End auction on blockchain
-                    await window.ArtSoulContracts.endAuction(auctionActionId);
+                    await window.ArtSoulContracts.endAuction(auctionActionId, actionContext);
 
                     const hasWinner = !isZeroAddress(auctionData.highestBidder);
                     // The adapter has awaited confirmation. Apply the receipt
@@ -2492,6 +2514,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
 
             async function claimSettlementDefaultOnce() {
                 if (!ensureArtworkWriteEnabled()) return;
+                const actionContext = getAuctionActionContext();
                 const confirmed = await confirmAuctionAction(
                     'Close this expired settlement? The winner did not complete payment within 24 hours. Closing it records the default on-chain: the locked deposit is split between the artist and the platform, the artwork stays unminted, and the creator can auction it again.',
                     'Close Expired Settlement'
@@ -2512,7 +2535,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     if (!provider) return;
 
                     await window.ArtSoulContracts.init(provider);
-                    await window.ArtSoulContracts.claimSettlementDefault(auctionActionId, { idType: 'auction' });
+                    await window.ArtSoulContracts.claimSettlementDefault(auctionActionId, actionContext);
                     setAuction(current => String(current?.auctionId) === String(auctionActionId)
                         ? {...current, ended: true, defaulted: true, status: 'defaulted', state: 'DEFAULTED'} : current);
                     setArtwork(current => window.ArtSoulDB.applyConfirmedAuctionUpdate?.(current) || current);
@@ -2654,8 +2677,9 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         return;
                     }
 
+                    const reviewedPayment = settlementPaymentWei(auction);
                     const confirmed = await confirmAuctionAction(
-                        `${settlementPaymentNotice(auction)} Successful settlement mints the NFT to your wallet.`,
+                        `${settlementPaymentNotice(auction, reviewedPayment)} Successful settlement mints the NFT to your wallet.`,
                         'Complete Settlement & Mint NFT'
                     );
                     if (!confirmed) return;
@@ -2670,7 +2694,10 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     await window.ArtSoulContracts.init(provider);
 
                     // Complete settlement; the NFT mints only after this succeeds.
-                    const txHash = await window.ArtSoulContracts.completeSettlement(auctionActionId);
+                    const txHash = await window.ArtSoulContracts.completeSettlement(auctionActionId, {
+                        ...getAuctionActionContext(walletAddress),
+                        expectedPaymentWei: reviewedPayment?.toString()
+                    });
                     console.log('Settlement tx:', txHash);
 
                     alert('Settlement complete! NFT minted to your wallet. The indexer will update public state.');
@@ -3140,7 +3167,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 <section key="context" className="artwork-page-panel artwork-page-context artwork-mobile-context">
                     <header className="artwork-page-header">
                         <h1 className="artwork-detail-title">{artwork.title}{window.ArtSoulArtworkCard?.officialMark?.(React.createElement, artwork, aura)}</h1>
-                        {window.ArtSoulArtworkCard?.ReactSavedControl && React.createElement(window.ArtSoulArtworkCard.ReactSavedControl, { artwork, detail: true })}
+                        {!issuerView && window.ArtSoulArtworkCard?.ReactSavedControl && React.createElement(window.ArtSoulArtworkCard.ReactSavedControl, { artwork, detail: true })}
                     </header>
                     <div className="artwork-page-description">
                         <h2>Description</h2>
@@ -3150,6 +3177,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                 </section>
             );
 
+            const shareIntent = artworkShareIntent({ ...artwork, creator_name: creatorName });
             const communityPanel = (
                 <section key="community" className="artwork-page-panel artwork-page-trust artwork-mobile-trust" aria-label="Community signals">
                         <div data-visit-slot="community" hidden />
@@ -3198,8 +3226,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         )}
                         <button
                             onClick={() => {
-                                const intent = artworkShareIntent({ ...artwork, creator_name: creatorName });
-                                if (intent) window.open(intent, '_blank', 'noopener,noreferrer,width=550,height=420');
+                                if (shareIntent) window.open(shareIntent, '_blank', 'noopener,noreferrer,width=550,height=420');
                             }}
                             className="btn-secondary artwork-page-compact-action artwork-page-share"
                             title="Share on X"
@@ -4206,15 +4233,20 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         <div className="artwork-page-layout">
                             <div className="artwork-page-left">
                                 {mediaPanel}
-                                {!twoColumns && [contextPanel, ownershipPanel, auctionPanel]}
-                                {communityPanel}
+                                {!twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
+                                {!issuerView && communityPanel}
                                 {provenancePanel}
                             </div>
                             <aside className="artwork-page-right">
-                                {twoColumns && [contextPanel, ownershipPanel, auctionPanel]}
+                                {twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
+                                {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareIntent && <> / <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
+                                {requestedIssuer && walletRenderState.settled && walletRenderState.address && <RegisteredAuction
+                                    key={[artworkId, requestedIssuer.core_address, requestedIssuer.nft_address, walletRenderState.address,
+                                        walletRenderState.chainId, artwork.transaction_hash].join('/')}
+                                    work={artwork} routeId={artworkId} routeIssuer={requestedIssuer} wallet={walletRenderState.address} />}
                                 {guidancePanel}
                                 {detailsPanel}
-                                {legacyPanel}
+                                {!issuerView && legacyPanel}
                             </aside>
                         </div>
                     </main>

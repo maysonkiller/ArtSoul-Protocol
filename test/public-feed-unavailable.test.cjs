@@ -105,6 +105,7 @@ async function galleryHarness(read, hash = '#discover') {
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useRef(initial) { return refs[refIndex++] ||= { current: initial }; },
     useMemo: fn => fn(),
+    useCallback: fn => fn,
     useEffect(fn) { if (!mounted) effects.push(fn); }
   };
   const window = { location: { hash }, addEventListener: (key, fn) => { listeners[key] = fn; },

@@ -177,9 +177,11 @@ test('legacy Ethereum Sepolia artwork exposes no profile write action to anyone'
 // Artwork page: legacy write-chain predicate (behavioral)
 // ---------------------------------------------------------------------------
 
-function loadArtworkChainPredicate(artwork, v41CompositeId = null) {
-  const sandbox = vm.createContext({ artwork, v41CompositeId, exported: {} });
+function loadArtworkChainPredicate(artwork, { requestedIssuer = null, adapter = { isConfiguredPrototype: () => true } } = {}) {
+  const sandbox = vm.createContext({ artwork, requestedIssuer, v41CompositeId: null, window: { ArtSoulContracts: adapter }, exported: {} });
   vm.runInContext([
+    extractFunction(artworkSource, 'hasIssuer'),
+    artworkSource.match(/const issuerView = [^;]+;/)[0],
     extractFunction(artworkSource, 'getArtworkWriteChainId'),
     extractFunction(artworkSource, 'isArtworkWriteChainSupported'),
     'exported.isArtworkWriteChainSupported = isArtworkWriteChainSupported;'
@@ -188,6 +190,7 @@ function loadArtworkChainPredicate(artwork, v41CompositeId = null) {
 }
 
 test('artwork page write predicate: ONLY exact Base Sepolia 84532 qualifies', () => {
+  assert.equal(loadArtworkChainPredicate({ chain_id: 84532, core_address: CREATOR })(), false);
   assert.equal(loadArtworkChainPredicate({ chain_id: 84532 })(), true);
   assert.equal(loadArtworkChainPredicate({ network: 'baseSepolia' })(), true);
   // Legacy testnet, both mainnets, arbitrary and missing chains fail closed.
@@ -200,6 +203,29 @@ test('artwork page write predicate: ONLY exact Base Sepolia 84532 qualifies', ()
   // An explicit non-Base chain id overrides a conflicting network label.
   assert.equal(loadArtworkChainPredicate({ chain_id: 8453, network: 'baseSepolia' })(), false);
   assert.equal(loadArtworkChainPredicate({ chain_id: 1, network: 'baseSepolia' })(), false);
+});
+
+test('issuer-qualified records and wallets outside the prototype cannot use legacy artwork actions', () => {
+  const record = { chain_id: 84532 };
+  assert.equal(loadArtworkChainPredicate({ ...record, nft_address: null })(), false);
+  assert.equal(loadArtworkChainPredicate(record, { requestedIssuer: { core_address: CREATOR } })(), false);
+  assert.equal(loadArtworkChainPredicate(record, { adapter: { isConfiguredPrototype: () => false } })(), false);
+  assert.equal(loadArtworkChainPredicate(record, { adapter: {} })(), false);
+});
+
+test('the installed artwork adapter recognizes only the published prototype pair for unqualified actions', async () => {
+  const config = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'contracts-config.js'), 'utf8'), config);
+  const prototype = config.window.ARTSOUL_CONTRACTS.baseSepolia;
+  const { rehearsalCore: core, rehearsalNft: nft } = await import('../scripts/rehearsal-review/deployment.mjs');
+  for (const [pair, allowed] of [[prototype, true], [{ ...prototype, core }, false],
+    [{ ...prototype, nft }, false], [{ core, nft }, false], [{ core: CREATOR, nft: BIDDER }, false], [{}, false]]) {
+    const window = {};
+    vm.runInNewContext(contractsSource.replace(/^import .*;\r?\n/gm, ''), {
+      window, ARTSOUL_CONTRACTS: { baseSepolia: pair }, console: { log() {} }
+    });
+    assert.equal(loadArtworkChainPredicate({ chain_id: 84532 }, { adapter: window.ArtSoulContracts })(), allowed);
+  }
 });
 
 test('profile write predicates enforce the same strict fail-closed chain matrix', () => {
@@ -462,8 +488,9 @@ for (const [handler, method, success] of [
         web3Modal: liveAccountProvider([BIDDER]),
         ArtSoulContracts: {
           init: async () => {},
-          [method]: async () => {
+          [method]: async (...args) => {
             calls.transactions++;
+            calls.arguments = args;
             if (transactionError) throw transactionError;
             return `0x${'ab'.repeat(32)}`;
           },
@@ -490,7 +517,7 @@ for (const [handler, method, success] of [
     vm.runInContext([
       extractFunction(artworkSource, 'isSameAddress'),
       extractFunction(artworkSource, 'getLiveProviderAccount'),
-      ...['firstDefined', 'parseEthToWei', 'formatWeiToEth', 'getAuctionHighestBidWei']
+      ...['firstDefined', 'parseEthToWei', 'formatWeiToEth', 'getAuctionHighestBidWei', 'settlementPaymentWei', 'getAuctionActionContext']
         .map(name => extractFunction(artworkSource, name)),
       extractFunction(artworkSource, 'settlementPaymentNotice'),
       extractFunction(artworkSource, handler),
@@ -501,6 +528,22 @@ for (const [handler, method, success] of [
   }
 
   if (handler === 'settleAuctionOnce') {
+    test('settlement passes the selected artwork, winning wallet and exact payment shown in the review', async () => {
+      for (const [highestBid, expectedWei, shown] of [
+        ['0.010000000000000001', '1', '0.000000000000000001'],
+        ['0.01', '0', '0']
+      ]) {
+        const calls = await runPurchase(null, { settlementPending: true, highestBid, depositLocked: '0.01' });
+        assert.ok(calls.confirmations[0].includes(`Payment due after deposit: ${shown} test ETH`));
+        const [auctionId, options] = calls.arguments;
+        assert.equal(auctionId, '73');
+        assert.deepEqual({ ...options }, { idType: 'auction', expectedArtworkId: '7', expectedWallet: BIDDER, expectedChainId: 84532, expectedPaymentWei: expectedWei });
+      }
+      const unquoted = await runPurchase();
+      assert.match(unquoted.confirmations[0], /Deposit details are unavailable/);
+      assert.equal(unquoted.arguments[1].expectedPaymentWei, undefined);
+    });
+
     test('the winner reviews the remaining payment and can cancel before a transaction', async () => {
       const calls = await runPurchase(null, {
         settlementPending: true, highestBid: '0.001', depositLocked: '0.01'
@@ -595,7 +638,7 @@ test('every contract write entry point calls the shared Base Sepolia guard first
   // The guard itself verifies the live provider chain, not just a flag.
   const guard = contractsSource.slice(
     contractsSource.indexOf('async ensureBaseSepoliaWrite('),
-    contractsSource.indexOf('isZeroAddress(')
+    contractsSource.indexOf('\n    isZeroAddress(')
   );
   assert.match(guard, /getNetwork\(\)/);
   assert.match(guard, /CONTRACTS\.baseSepolia\.chainId/);

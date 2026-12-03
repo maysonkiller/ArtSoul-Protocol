@@ -5,9 +5,9 @@
 - 97.5% creator.
 - 2.5% ProtocolTreasury.
 
-### Paid mint reservations
+### Collection allowlist membership
 
-In the first local reservation candidate the 2.5% primary rate applies to the gross amount a creator earns on each place. Combine the original clearing premium and the additional mint payment on redemption. On normal expiry count only the premium. Round once to the nearest wei and assign an exact half to the creator. On delivery failure, credit each payer their full payment and charge zero. The initial pilot allows one resale of the place and credits its gross price to the selling holder. Free allowlist membership remains free. [Settlement examples and release status](CONTRACT_REWORK_PLAN.md#auction-of-mint-reservations)
+Joining a collection allowlist is free. The author can charge the published price of the NFT at mint. Primary NFT proceeds use the existing split above. The founder retired paid reservations on December 3, 2026. Projected revenue excludes mint-place premiums and trading of access rights. [Collection scope decision](CONTRACT_REWORK_PLAN.md#auction-of-mint-reservations)
 
 ## Resale
 

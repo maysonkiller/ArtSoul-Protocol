@@ -8,6 +8,7 @@ import { decodeAvatar } from '../features/artwork/decoded-image.js';
 import { isWalletStateSettled, resolveProfileOwnership } from '../features/profile/profile-ownership.js';
 import { EmailConnection } from '../features/profile/email-connection.jsx';
 import { GenesisStatus } from '../features/profile/genesis-status.jsx';
+import { ProfileAuctionCredit } from '../features/profile/ordinary-credit.jsx';
 import { VerificationMark } from '../ui/components/verification-mark.jsx';
 import { IdentityApplication, VerifiedCollections } from '../features/profile/identity-application.jsx';
 import { SavedList, useSavedEnabled } from '../features/saved/saved-list.jsx';
@@ -649,6 +650,7 @@ const { useState, useEffect, useRef } = React;
             }
 
             function canCreateNewAuction(artwork = {}, walletAddress = '') {
+                if (Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address')) return false;
                 return isBaseSepoliaArtwork(artwork) &&
                     Boolean(normalizeAddress(walletAddress)) &&
                     normalizeAddress(artwork.creator_id || artwork.creator) === normalizeAddress(walletAddress) &&
@@ -657,6 +659,7 @@ const { useState, useEffect, useRef } = React;
             }
 
             function canListForResale(artwork = {}, walletAddress = '') {
+                if (Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address')) return false;
                 return isBaseSepoliaArtwork(artwork) &&
                     Boolean(normalizeAddress(walletAddress)) &&
                     isMintedArtwork(artwork) &&
@@ -2063,6 +2066,9 @@ const { useState, useEffect, useRef } = React;
                         </nav>
 
                         {/* Gallery Content */}
+                        {selectedGallery === 'sold' && isOwnProfile && walletStateSettled && connectedWalletAddress &&
+                            connectedWalletAddress.toLowerCase() === profile?.wallet_address?.toLowerCase() &&
+                            <ProfileAuctionCredit key={connectedWalletAddress.toLowerCase()} wallet={connectedWalletAddress} />}
                         {selectedGallery === 'wallet-nfts' ? (isOwnProfile && walletNftsEnabled && <WalletNfts key={profile.wallet_address} wallet={profile.wallet_address} />) : selectedGallery === 'saved' ? (isOwnProfile && savedEnabled && <SavedList key={profile.wallet_address} wallet={profile.wallet_address} />) : (
                         <div className="profile-gallery-panel p-6">
                             <div className="flex items-center justify-between mb-6">

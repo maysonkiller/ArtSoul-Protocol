@@ -1,11 +1,11 @@
-import { rehearsalCore, rehearsalNft } from './deployment.mjs';
+import { rehearsalCore, rehearsalCoreHash, rehearsalNft } from './deployment.mjs';
 import { refundOpeningHash, refundRequestAt, refundStages, refundCollectors } from './refund-auction.mjs';
 
 // The local test fixture is shared with the read-only planner. It accepts no caller-supplied metadata.
 export const rehearsalArtwork = Object.freeze({
     core: rehearsalCore,
     nft: rehearsalNft,
-    coreHash: '0x4d18f0243cff1ef906a07a3517949045c6fe3a9e8b584e60bcbe7ad021bef54e',
+    coreHash: rehearsalCoreHash,
     nftHash: '0xcbff8b3bb46c10d150d5812846d5d8c990c0156215d5978b44e238a86d141bac',
     title: 'ArtSoul Base Sepolia Rehearsal',
     dataSha256: '134d57c45b210427d7193990e3fd2a587692421b92904d7d83eb4331ea56bc3b'

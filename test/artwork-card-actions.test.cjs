@@ -57,13 +57,13 @@ test('menu links preserve artwork identity across short and legacy URLs and neve
 
 test('a report deeplink only opens the existing form after artwork and live config are ready', () => {
     const source = fs.readFileSync('src/entries/artwork.jsx', 'utf8').replace(/\r\n/g, '\n');
-    const start = source.indexOf('            useEffect(() => {\n                if (!artwork || !cardActionsReady');
+    const start = source.indexOf('            useEffect(() => {\n                if (issuerView || !artwork || !cardActionsReady');
     assert.notEqual(start, -1);
     const end = source.indexOf('}, [artwork, cardActionsReady', start);
     const callback = source.slice(start, end).replace(/^\s*useEffect\(\(\) => \{/, '');
     const run = (overrides = {}) => {
         const events = [];
-        const context = { artwork, cardActionsReady: true, cardActionOpenedRef: { current: false }, walletRenderState: { settled: true },
+        const context = { artwork, issuerView: false, cardActionsReady: true, cardActionOpenedRef: { current: false }, walletRenderState: { settled: true },
             window: { ...window, location: { search: '?action=report' } }, URLSearchParams, URL,
             reportingEnabled: true, donationDeployment: enabled.donations,
             openArtworkReport: () => events.push('report'), setOpenDonationFromCard: () => events.push('donate'),
@@ -72,6 +72,7 @@ test('a report deeplink only opens the existing form after artwork and live conf
         return events;
     };
     assert.deepEqual(run(), ['report']);
+    assert.deepEqual(run({ issuerView: true }), []);
     assert.deepEqual(run({ artwork: null }), []);
     assert.deepEqual(run({ cardActionsReady: false }), []);
     assert.deepEqual(run({ cardActionOpenedRef: { current: true } }), []);

@@ -262,6 +262,7 @@ function recordConfirmedResale(record) {
 }
 
 function applyConfirmedResaleUpdate(row) {
+    if (hasArtworkIssuer(row)) return row;
     const update = confirmedResaleUpdates().find(item => item.chain_id === Number(row.chain_id) &&
         item.artwork_id === String(row.artwork_id || row.blockchain_id) && item.token_id === String(row.token_id));
     const authority = update?.active ? row.current_owner_address : (row.resale_seller || row.current_owner_address);
@@ -317,6 +318,7 @@ function recordConfirmedAuction(record) {
 }
 
 function applyConfirmedAuctionUpdate(row) {
+    if (hasArtworkIssuer(row)) return row;
     row = applyConfirmedResaleUpdate(row);
     const update = confirmedAuctionUpdates().find(item => String(item.artwork_id) === String(row.artwork_id || row.blockchain_id) && item.chain_id === Number(row.chain_id));
     if (!update) return row;
@@ -347,6 +349,7 @@ async function applyConfirmedAuctionUpdates(rows, options = {}, suppressedIds = 
     let result = rows.map(applyConfirmedAuctionUpdate);
     const updates = [...confirmedAuctionUpdates(), ...confirmedResaleUpdates()].filter(item =>
         !suppressed.has(`v41:${item.chain_id}:${item.artwork_id}`) &&
+        !rows.some(row => hasArtworkIssuer(row) && Number(row.chain_id) === item.chain_id && String(row.artwork_id) === item.artwork_id) &&
         (!options.chain_id || Number(options.chain_id) === item.chain_id) &&
         (!options.id || options.id === `v41:${item.chain_id}:${item.artwork_id}` || String(options.id) === item.artwork_id) &&
         (!options.artwork_id || String(options.artwork_id) === item.artwork_id)
@@ -356,7 +359,7 @@ async function applyConfirmedAuctionUpdates(rows, options = {}, suppressedIds = 
             const fresh = await backendRead(`/api/public/artworks${buildQuery({chain_id: item.chain_id, artwork_id: item.artwork_id, fresh: '1', limit: 1})}`);
             if (Array.isArray(fresh.suppressed_artwork_ids)) fresh.suppressed_artwork_ids.forEach(id => suppressed.add(id));
             const raw = fresh.data?.[0];
-            if (!raw) return; // Never resurrect a suppressed artwork from a receipt.
+            if (!raw || hasArtworkIssuer(raw)) return;
             const row = applyConfirmedAuctionUpdate(raw);
             const index = result.findIndex(existing => existing.id === row.id);
             if (index >= 0) {
@@ -389,8 +392,28 @@ async function getPublicProjectionArtworks(options = {}, throwOnUnavailable = fa
         const suppressed = Array.isArray(result.suppressed_artwork_ids)
             ? result.suppressed_artwork_ids
             : [];
-        const rows = await applyConfirmedAuctionUpdates(Array.isArray(result.data) ? result.data : [], options, suppressed);
+        let rows;
+        if (hasArtworkIssuer(options)) {
+            const core = provenanceAddress(options.core_address), nft = provenanceAddress(options.nft_address);
+            const id = String(options.artwork_id);
+            if (!core || !nft || core === nft || Number(options.chain_id) !== 84532 || !/^[1-9][0-9]{0,77}$/.test(id) ||
+                BigInt(id) >= 2n ** 256n || result.success !== true || !Array.isArray(result.data) || result.data.length > 1 ||
+                result.data.some(row => row?.id !== `v41:84532:${id}` || row.chain_id !== 84532 || row.artwork_id !== id ||
+                    provenanceAddress(row.core_address) !== core || provenanceAddress(row.nft_address) !== nft ||
+                    !/^0x[0-9a-f]{64}$/i.test(row.transaction_hash) || !Number.isSafeInteger(row.block_number) || row.block_number < 1 ||
+                    !Number.isSafeInteger(row.registration_log_index) || row.registration_log_index < 0)) {
+                throw new Error('Artwork registration could not be verified for this contract pair.');
+            }
+            rows = result.data;
+            rows.suppressed_artwork_ids = suppressed;
+        } else {
+            rows = await applyConfirmedAuctionUpdates(Array.isArray(result.data) ? result.data : [], options, suppressed);
+        }
         rows.public_metrics = result.public_metrics || null;
+        if (result.receipt_catalog?.chain_id === 84532 && provenanceAddress(result.receipt_catalog.core_address) &&
+            provenanceAddress(result.receipt_catalog.nft_address) && result.receipt_catalog.core_address !== result.receipt_catalog.nft_address) {
+            rows.receipt_catalog = result.receipt_catalog;
+        }
         if (result.creator_page) rows.creator_page = result.creator_page;
         return rows;
     } catch (error) {
@@ -425,12 +448,36 @@ function provenanceAddress(value) {
         ? value.toLowerCase() : null;
 }
 
+function hasArtworkIssuer(value) {
+    return value != null && (Object.hasOwn(value, 'core_address') || Object.hasOwn(value, 'nft_address'));
+}
+
+async function getOrdinaryRegistrationPage(issuer, before) {
+    const result = await backendRead('/api/public/artworks' + buildQuery({ view: 'registration_receipts', before_artwork_id: before }));
+    const validId = id => typeof id === 'string' && /^[1-9]\d{0,77}$/.test(id) && BigInt(id) < 2n ** 256n;
+    if (result.success !== true || result.source !== 'ordinary_artwork_receipts' || !Array.isArray(result.data) ||
+        result.data.length > 6 || (result.next_before_artwork_id !== null &&
+        (!validId(result.next_before_artwork_id) || result.next_before_artwork_id !== result.data.at(-1)?.artwork_id))) {
+        throw new Error('Registration page could not be verified.');
+    }
+    let previous = before;
+    for (const row of result.data) {
+        if (row.chain_id !== issuer.chain_id || row.core_address !== issuer.core_address || row.nft_address !== issuer.nft_address ||
+            !validId(row.artwork_id) || (previous && BigInt(previous) <= BigInt(row.artwork_id)) ||
+            row.id !== `v41:${issuer.chain_id}:${row.artwork_id}` || !window.ArtSoulArtworkUrl.artworkPath(row.id, row)) {
+            throw new Error('Registration does not match the selected contracts.');
+        }
+        previous = row.artwork_id;
+    }
+    return result;
+}
+
 async function getArtworkProvenance(artwork = {}) {
     const { chain_id, artwork_id } = artwork;
     if (!chain_id || !artwork_id) return null;
 
     const query = { chain_id, artwork_id };
-    const scoped = Object.hasOwn(artwork, 'core_address') || Object.hasOwn(artwork, 'nft_address');
+    const scoped = hasArtworkIssuer(artwork);
     if (scoped) {
         query.core_address = provenanceAddress(artwork.core_address);
         query.nft_address = provenanceAddress(artwork.nft_address);
@@ -444,6 +491,11 @@ async function getArtworkProvenance(artwork = {}) {
             history.chain_id !== Number(chain_id) || history.artwork_id !== String(artwork_id) ||
             provenanceAddress(history.core_address) !== query.core_address ||
             provenanceAddress(history.nft_address) !== query.nft_address)) return null;
+        if (scoped && Object.hasOwn(artwork, 'registration_log_index')) {
+            const registrations = history.events.filter(event => event?.type === 'artwork_registered');
+            if (registrations.length !== 1 || registrations[0].transaction_hash !== artwork.transaction_hash ||
+                registrations[0].block_number !== artwork.block_number || registrations[0].log_index !== artwork.registration_log_index) return null;
+        }
         return history;
     } catch (error) {
         console.warn('[ArtSoulDB] Provenance timeline unavailable:', error.message);
@@ -603,7 +655,17 @@ async function getAllArtworks() {
     return data;
 }
 
-async function getArtwork(artworkId) {
+async function getArtwork(artworkId, issuer) {
+    if (issuer) {
+        const match = /^v41:84532:([1-9][0-9]{0,77})$/.exec(artworkId);
+        const core = provenanceAddress(issuer.core_address), nft = provenanceAddress(issuer.nft_address);
+        if (!match || BigInt(match[1]) >= 2n ** 256n || !core || !nft || core === nft) {
+            throw new Error('This artwork link is incomplete. Check the artwork number and both contract addresses.');
+        }
+        const row = await getPublicProjectionArtwork({ chain_id: 84532, artwork_id: match[1], core_address: core, nft_address: nft });
+        if (!row) throw new Error('This artwork is unavailable for the selected contracts.');
+        return row;
+    }
     if (String(artworkId || '').startsWith('v41:')) {
         const projectionArtwork = await getPublicProjectionArtwork(artworkId);
         if (projectionArtwork) {
@@ -1197,6 +1259,7 @@ window.ArtSoulDB = {
     // Artworks
     createArtwork,
     getPublicProjectionArtworks,
+    getOrdinaryRegistrationPage,
     getPublicProjectionArtwork,
     getLiveAuctionActivity,
     getArtworkProvenance,

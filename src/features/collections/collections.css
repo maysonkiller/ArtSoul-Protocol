@@ -262,3 +262,4 @@ body:is(.classic, .future) .launch-page :is(button, a, input, textarea, select, 
 }
 /* Keep imported-file inputs and any future conditional controls hidden. */
 body:is(.classic, .future) .launch-page [hidden] { display: none !important; }
+.launch-archived-terms { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }

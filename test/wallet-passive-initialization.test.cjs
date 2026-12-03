@@ -10,6 +10,17 @@ const source = fs.readFileSync('contracts-integration.js', 'utf8').replace(/^imp
 const ACCOUNT = `0x${'1'.repeat(40)}`;
 const CONTRACT = `0x${'2'.repeat(40)}`;
 
+test('ordinary publication rejects a partial pair, a legacy project token, and the same addresses on another chain', async () => {
+    const {rehearsalCore:core,rehearsalNft:nft} = await import('../scripts/rehearsal-review/deployment.mjs');
+    for (const [networkKey,config] of [['baseSepolia',{core,nft:CONTRACT}],['baseSepolia',{core:CONTRACT,nft}],
+        ['baseSepolia',{core,nft,projectNFT:CONTRACT}],['sepolia',{core,nft}]]) {
+        const window = {};
+        vm.runInNewContext(source,{ethers,window,ARTSOUL_CONTRACTS:{[networkKey]:config},console:{log(){}}});
+        assert.throws(() => window.ArtSoulContracts.getConfiguredOrdinaryIssuer(networkKey), /verified testnet pair/);
+        assert.equal(window.ArtSoulContracts.isReady(),false);
+    }
+});
+
 for (const accounts of [[ACCOUNT], [], [`0x${'3'.repeat(40)}`]]) {
     test(`passive initialization ${accounts[0] === ACCOUNT ? 'uses the selected signer' : accounts.length ? 'rejects another account' : 'rejects a disconnected account'} without prompting`, async t => {
         const requests = [];

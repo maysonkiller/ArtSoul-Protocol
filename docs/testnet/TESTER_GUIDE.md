@@ -1,17 +1,14 @@
 # ArtSoul Testnet Tester Guide
 
-Last updated: 2026-11-28
+Last updated December 3, 2026.
 
-Use this guide only during an operator-approved controlled-beta window. The
-entry gates, support path, severity definitions, and current go/no-go status
-live in [`CONTROLLED_BETA_ENTRY.md`](CONTROLLED_BETA_ENTRY.md).
+Check [public testnet access](https://artsoulprotocol.com/docs-protocol#public-testnet) before starting. You can browse and save a collection draft while the full release is in preparation. Once the invitation opens, anyone can choose a supported journey. [Release evidence and decision](CONTROLLED_BETA_ENTRY.md#open-public-testnet-entry)
 
 On the home page, choose **Start** in **Welcome to ArtSoul** and select
 **Browse artworks**, **Create a profile**, **Publish one artwork** or
 **Design a collection**. **Show control** takes you to the actual field or
 button. You can skip the guide or open it again from **How it works**.
-Saving a collection draft keeps it in your browser. Your operator will
-identify which contract-backed journeys are open for this test window.
+Saving a collection draft keeps it in your browser. The public status page lists which signed journeys have passed the release checks.
 
 ## Before You Start
 
@@ -48,6 +45,8 @@ The testnet flow is:
 7. List and buy resale after minting.
 
 Discovery signals such as Like, Would Buy, and Watching affect discovery only. They do not affect settlement, floor price, royalties, mint rights, or auction winners.
+
+For a collection with an allowlist, joining is always free and eligibility stays with the approved wallet. When a mint opens, check the NFT price and network gas before confirming. For a first-work or edition auction, review which artwork or edition your bid buys.
 
 ## Connect Wallet
 
@@ -114,6 +113,8 @@ Use test content only. Do not upload sensitive, private, or copyrighted material
 
 ## Create Auction
 
+For a work in **Base Sepolia registrations**, open its gallery link with the creator wallet connected. When the site's wallet uses that work's issuing contracts, **Check auction** verifies its registration and current state. Choose the starting price and duration, select **Review terms**, then **Review in wallet**. Opening costs test gas. The registered work stays unminted until settlement.
+
 1. Use an artwork you created.
 2. Choose an allowed duration:
    - 24h
@@ -132,6 +133,8 @@ Expected result:
 ## Bid
 
 Use a wallet that is not the artwork creator.
+
+On the issuing pair's artwork page, choose **Check auction**. Enter your bid and review the minimum, closing time and deposit before opening the wallet request. If another bid changes those terms, check again. After bidding ends, any connected participant can close the auction. The winner can then choose **Check auction** to review and pay the remaining amount. The confirmation links to the transaction that minted the NFT.
 
 1. Open an active auction.
 2. Confirm you are not the creator.
@@ -176,11 +179,9 @@ Expected result:
 - Resale purchase transfers ownership.
 - Royalty and platform fee events are emitted.
 
-## Assigned test records
+## Find an active artwork
 
-Use only the artwork and auction IDs assigned by the operator for the current
-window. Do not rely on historical instructions that reserve a hard-coded
-auction ID; those records can change between test windows.
+Open an active auction from a public gallery card and keep its site-generated artwork link. Check the network and issuer against the public release before a wallet action. Different contracts can use the same artwork or auction number.
 
 ## Discovery Signals
 
@@ -202,7 +203,7 @@ Expected result:
 - Do not use mainnet assets.
 - Do not share seed phrases or private keys.
 - Do not self-bid.
-- Do not interact with an unassigned auction.
+- Check the current release and the wallet recipient before confirming a transaction.
 - Do not spam transactions.
 - Do not assume testnet NFT ownership has mainnet value.
 - Do not treat testnet activity as final Genesis eligibility.
@@ -210,10 +211,10 @@ Expected result:
 ## Reporting Bugs
 
 Open a
-[controlled-beta bug report](https://github.com/maysonkiller/ArtSoul-Protocol/issues/new?template=controlled-beta-bug.yml).
+[public testnet bug report](https://github.com/maysonkiller/ArtSoul-Protocol/issues/new?template=controlled-beta-bug.yml).
 If GitHub is unavailable, use
 [`BUG_REPORT_TEMPLATE.md`](BUG_REPORT_TEMPLATE.md) and send the completed copy
-through the invitation channel.
+through [Help and contact](https://artsoulprotocol.com/docs-protocol#support).
 
 Include:
 
@@ -230,5 +231,4 @@ Include:
 - Console error if any
 
 Security, privacy, copyright, and suspected credential exposure must not be
-reported in a public issue. Stop the affected flow and use the private
-invitation channel.
+reported in a public issue. Stop the affected flow and use the private contact in [Help and contact](https://artsoulprotocol.com/docs-protocol#support).

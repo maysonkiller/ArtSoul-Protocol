@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
-import {CollectionLaunch} from "./CollectionLaunch.sol";
+import {CollectionLaunch} from "../launch/CollectionLaunch.sol";
 
-/// @notice Local candidate for auctioning one optional mint per winning bidder.
-/// @dev A release must supply reviewed evidence for launch failure.
+/// @dev Historical paid reservation design retained exclusively for local regression tests.
 abstract contract MintReservationEscrow is CollectionLaunch {
     enum Outcome { Open, Redeemed, Expired, Refunded }
 

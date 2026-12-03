@@ -4,6 +4,7 @@ import { confirmFinalizedBlock } from './verify-treasury-safes.mjs';
 
 const events = new Interface([
     'event ConfigurationLocked(bytes32 indexed commitment,uint256 chainId)',
+    'event BidPlaced(uint256 indexed phaseId,address indexed bidder,uint256 amount,uint256 sequence)',
     'event AuctionFinalized(uint256 indexed phaseId,uint256 clearingPrice,uint256 winners,bool subscribed)',
     'event CollectionMinted(uint256 indexed phaseId,address indexed payer,address indexed recipient,uint256 firstTokenId,uint256 quantity,uint256 unitPrice)',
     'event Transfer(address indexed from,address indexed to,uint256 indexed tokenId)'
@@ -35,6 +36,13 @@ function location(receipt, index) {
     return { blockHash: receipt.blockHash.toLowerCase(), blockNumber: BigInt(receipt.blockNumber).toString(),
         transactionHash: receipt.transactionHash.toLowerCase(), transactionIndex: BigInt(receipt.transactionIndex).toString(),
         logIndex: index };
+}
+
+function precedes(first, second) {
+    const height = BigInt(first.blockNumber), next = BigInt(second.blockNumber);
+    if (height !== next) return height < next;
+    if (first.blockHash !== second.blockHash || first.logIndex >= second.logIndex) return false;
+    return first.transactionHash === second.transactionHash || BigInt(first.transactionIndex) < BigInt(second.transactionIndex);
 }
 
 export async function readCollectionLockReceipt(rpc, head, address, runtimeHash, chainId, hash, commitment) {
@@ -73,4 +81,34 @@ export async function readCollectionOpeningReceipts(rpc, head, address, runtimeH
     }
     return { settlement: location(settlement, paid.index), issuance: location(issuance, issued.index),
         mintLogIndex: mint.index, mintRecipient: issued.args.recipient };
+}
+
+export async function readEditionOpeningReceipts(rpc, head, address, runtimeHash, edition, hashes) {
+    const { tokenId, payer, recipient, allocation, reserve, bidAmount, sequence, lock } = edition;
+    const requested = [hashes.bid, hashes.settlement, hashes.issuance];
+    if (requested.some(hash => !isHexString(hash, 32) || hash.toLowerCase() === ZeroHash)) {
+        throw new Error('Supply the mined edition bid, settlement and mint transaction hashes.');
+    }
+    const [bidTx, paidTx, mintTx] = await Promise.all(requested.map(hash =>
+        readCollectionReceipt(rpc, head, address, runtimeHash, hash.toLowerCase())));
+    const bid = findCollectionEvent(address, bidTx, 'BidPlaced', [0, payer]);
+    const paid = findCollectionEvent(address, paidTx, 'AuctionFinalized', [0]);
+    const issued = findCollectionEvent(address, mintTx, 'CollectionMinted', [0, payer]);
+    const transfer = findCollectionEvent(address, mintTx, 'Transfer', [ZeroAddress, null, tokenId]);
+    const bidAt = location(bidTx, bid.index), paidAt = location(paidTx, paid.index), mintAt = location(mintTx, transfer.index);
+    if (!precedes(lock, bidAt) || !precedes(bidAt, paidAt) || !precedes(paidAt, mintAt) || transfer.index >= issued.index) {
+        throw new Error('Edition lock, funded bid, settlement and token delivery are out of order.');
+    }
+    const { winners, clearingPrice, subscribed } = paid.args;
+    if (bid.args.amount !== bidAmount || bid.args.sequence !== sequence || sequence === 0n ||
+        winners < 1n || winners > allocation || subscribed !== (winners === allocation) ||
+        clearingPrice < reserve || bidAmount < clearingPrice || (!subscribed && clearingPrice !== reserve)) {
+        throw new Error('The funded edition bid and settled auction price disagree.');
+    }
+    if (issued.args.firstTokenId !== tokenId || issued.args.quantity !== 1n || issued.args.unitPrice !== clearingPrice ||
+        issued.args.recipient !== recipient || transfer.args.to !== recipient) {
+        throw new Error('The issued edition, unit price or mint recipient differs from the reviewed delivery.');
+    }
+    return { bid: bidAt, settlement: paidAt, issuance: location(mintTx, issued.index), mintLogIndex: transfer.index,
+        mintRecipient: recipient, winners: Number(winners), subscribed, bidWei: bidAmount.toString(), unitPriceWei: clearingPrice.toString() };
 }

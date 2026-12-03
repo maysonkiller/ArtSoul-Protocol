@@ -15,11 +15,15 @@ function storage(win, area, key, value) {
     }
 }
 
-function artworkRoute(value, origin) {
+function artworkRoute(value, origin, urls) {
     if (typeof value !== 'string') return '';
     try {
         const url = new URL(value, origin);
         if (url.origin !== origin) return '';
+        if (url.searchParams.has('core_address') || url.searchParams.has('nft_address')) {
+            if (!/^\/artwork(?:\/[^/]+)?$/.test(url.pathname)) return '';
+            return urls?.artworkPath(urls.currentArtworkId(url), urls.currentArtworkIssuer(url)) || '';
+        }
         if (/^\/artwork\/[^/]+$/.test(url.pathname)) return url.pathname;
         const id = url.searchParams.get('id');
         if (url.pathname === '/artwork' && id) return '/artwork?id=' + encodeURIComponent(id);
@@ -27,7 +31,7 @@ function artworkRoute(value, origin) {
     return '';
 }
 
-function readRecord(raw, origin) {
+function readRecord(raw, origin, urls) {
     if (raw === null) return null;
     try {
         const saved = JSON.parse(raw);
@@ -38,7 +42,7 @@ function readRecord(raw, origin) {
             const step = Number.isInteger(saved.step) && path?.steps?.[saved.step];
             if (step) {
                 if (step.route !== '/artwork') return { status: 'started', goal: saved.goal, step: saved.step };
-                const work = artworkRoute(saved.work, origin);
+                const work = artworkRoute(saved.work, origin, urls);
                 if (work) return { status: 'started', goal: saved.goal, step: saved.step, work };
             }
         }
@@ -52,7 +56,7 @@ export function installFirstVisitGuide(win, doc) {
     const page = entry.dataset.visitPage;
     const origin = win.location.origin;
     const readProgress = () => readRecord(storage(win, 'sessionStorage', progressKey) ??
-        storage(win, 'localStorage', progressKey) ?? win.history.state?.[progressKey] ?? null, origin);
+        storage(win, 'localStorage', progressKey) ?? win.history.state?.[progressKey] ?? null, origin, win.ArtSoulArtworkUrl);
     let progress = readProgress();
     let view = 'idle';
     let target = null;
@@ -84,9 +88,11 @@ export function installFirstVisitGuide(win, doc) {
         if (page !== route) return false;
         if (page === '/profile') return !new URL(win.location.href).searchParams.get('address');
         if (page === '/artwork') {
-            if (artworkRoute(win.location.href, origin) === record.work) return true;
             const urls = win.ArtSoulArtworkUrl;
-            return urls && urls.currentArtworkId(win.location) === urls.currentArtworkId(new URL(record.work, origin));
+            if (artworkRoute(win.location.href, origin, urls) === record.work) return true;
+            const target = new URL(record.work, origin);
+            return urls && !urls.currentArtworkIssuer(win.location) && !urls.currentArtworkIssuer(target) &&
+                urls.currentArtworkId(win.location) === urls.currentArtworkId(target);
         }
         return true;
     }
@@ -257,7 +263,7 @@ export function installFirstVisitGuide(win, doc) {
         }));
         const next = path.steps[position + 1];
         if (next?.route === '/artwork') {
-            const work = artworkRoute(control?.href, origin);
+            const work = artworkRoute(control?.href, origin, win.ArtSoulArtworkUrl);
             if (work) buttons.push(button('Open artwork', () => go({ ...recordAt(position + 1), work }), true));
         } else if (next) {
             buttons.push(button(next.route === step.route ? 'Next' : 'Open builder', () => go(recordAt(position + 1)), true));
@@ -286,7 +292,7 @@ export function installFirstVisitGuide(win, doc) {
             travel({ status: 'started', goal: 'collection', step: 1 }, event);
         }
         if (progress.goal === 'browse' && page === '/gallery' && link.matches('.gallery-results-grid a.artsoul-card-link')) {
-            const work = artworkRoute(link.href, origin);
+            const work = artworkRoute(link.href, origin, win.ArtSoulArtworkUrl);
             if (work) travel({ status: 'started', goal: 'browse', step: 2, work }, event);
         }
     });
@@ -321,11 +327,11 @@ export function installFirstVisitGuide(win, doc) {
         try { win.history.replaceState(win.history.state, '', url.pathname + url.search + url.hash); } catch { /* History may also be restricted. */ }
         const match = /^([a-z]+)\.(\d+)$/.exec(hint);
         if (match && (!progress || progress.status === 'started')) {
-            const saved = readRecord(JSON.stringify({ status: 'started', goal: match[1], step: Number(match[2]), work: url.href }), origin);
+            const saved = readRecord(JSON.stringify({ status: 'started', goal: match[1], step: Number(match[2]), work: url.href }), origin, win.ArtSoulArtworkUrl);
             if (isHere(saved)) remember(saved);
         }
     }
-    const arrival = readRecord(storage(win, 'sessionStorage', arrivalKey), origin);
+    const arrival = readRecord(storage(win, 'sessionStorage', arrivalKey), origin, win.ArtSoulArtworkUrl);
     storage(win, 'sessionStorage', arrivalKey, null);
     const navigation = win.performance?.getEntriesByType?.('navigation')?.[0]?.type;
     if (progress?.status === 'started' && isHere(arrival)) {

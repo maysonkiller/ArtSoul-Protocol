@@ -86,6 +86,13 @@ body:is(.classic, .future)[data-as-season="newyear"] { --seasonal-control-ink: #
     background: var(--c-surface);
 }
 .gallery-empty-state h2 { color: var(--c-text); font-size: 1.25rem; font-weight: 600; }
+.registration-records { margin-block: 1rem; padding-block: 1rem; border-block: 1px solid var(--c-border-soft); }
+.registration-records h2 { color: var(--c-text); font-size: 1.12rem; font-weight: 600; }
+.registration-records p, .registration-records a span { color: var(--c-text-muted); font-size: .88rem; }
+.registration-records ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem 1rem; margin-block: .5rem; }
+.registration-records a { display: flex; flex-direction: column; justify-content: center; min-height: 44px; overflow-wrap: anywhere; color: var(--c-accent); }
+.registration-records a strong { text-decoration: underline; text-underline-offset: .2em; }
+.registration-records nav { display: flex; flex-wrap: wrap; gap: .5rem; }
 .gallery-empty-state p { max-width: 48ch; margin: 0.5rem auto 0; color: var(--c-text-muted); line-height: 1.5; }
 
 @media (max-width: 640px) {

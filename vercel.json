@@ -8,6 +8,7 @@
   "headers": [
     {
       "source": "/artwork/:id([1-9][0-9]{0,77})",
+      "missing": [{ "type": "query", "key": "core_address" }, { "type": "query", "key": "nft_address" }],
       "headers": [
         { "key": "Link", "value": "<https://artsoulprotocol.com/artwork/:id>; rel=\"canonical\"" }
       ]
@@ -31,6 +32,12 @@
           "key": "X-Frame-Options",
           "value": "SAMEORIGIN"
         }
+      ]
+    },
+    {
+      "source": "/contracts-config.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" }
       ]
     },
     {

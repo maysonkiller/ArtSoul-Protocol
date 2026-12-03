@@ -145,7 +145,7 @@ global.fetch = async (url, options = {}) => {
     body = restRows(pathname);
   }
 
-  if (options.headers?.Prefer === 'count=exact') {
+  if (options.headers?.Prefer === 'count=exact' || pathname === 'artwork_moderation_visibility') {
     const q = parsed.searchParams;
     const rows = body.filter(row => ['chain_id', 'artwork_id', 'token_id', 'creator'].every(key => {
       const value = q.get(key);
