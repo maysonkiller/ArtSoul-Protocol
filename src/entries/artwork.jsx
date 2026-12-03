@@ -1391,6 +1391,8 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         address: event.highest_bidder_address,
                         amount: event.winning_bid
                     },
+                    bid_accepted: { title: 'Bid accepted', role: 'Bidder', address: event.bidder_address, amount: event.price },
+                    auction_extended: { title: 'Bidding extended' },
                     settlement_pending: {
                         title: 'Settlement window opened',
                         role: 'Highest Bidder',
@@ -3305,6 +3307,10 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     <h3 className="artwork-page-card-title">Ownership</h3>
                     {artwork.ownership_status === 'unavailable' && (
                         <p className="artwork-page-note" role="status">Owner information is being verified. Please check again shortly.</p>
+                    )}
+                    {artwork.ownership_status === 'verified' && artwork.ownership_block && (
+                        <p className="artwork-page-note">Verified through finalized block {artwork.ownership_block.toLocaleString('en-US')}
+                            {' · '}{new Date(artwork.ownership_block_time).toISOString().replace('T', ' ').slice(0, 19)} UTC</p>
                     )}
 
                     <div className="artwork-page-people-list">

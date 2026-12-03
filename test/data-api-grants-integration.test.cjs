@@ -38,7 +38,8 @@ const features = [
   '20261029212603_notification_reorg_identity', '20261029220854_recovery_cache_obligation',
   '20261101120000_nft_transfer_coverage', '20261101130000_verified_nft_owners', '20261101140000_verified_nft_history',
   '20261202125829_ordinary_public_artwork_receipts', '20261203000100_ordinary_worker_status',
-  '20261203000200_ordinary_auction_receipts', '20261203000300_ordinary_catalog_visibility'
+  '20261203000200_ordinary_auction_receipts', '20261203000300_ordinary_catalog_visibility',
+  '20261203000400_verified_empty_registration_ranges', '20261203000500_first_work_history_checkpoint'
 ];
 // These tables deliberately accept writes only through protected RPCs.
 const rpcOnly = [
@@ -156,13 +157,28 @@ test('Data API migrations work without implicit table or sequence grants (Postgr
     query(noImplicitGrants);
     query(fs.readFileSync(`sql/migrations/${name}.sql`, 'utf8'));
   }
+  await t.test('long registration intervals require the reviewed issuer and equal endpoint counts', () => {
+    const sale = require('../docs/testnet/ordinary-auction-1-settlement.json');
+    query(`BEGIN;
+      INSERT INTO artsoul_private.ordinary_issuers VALUES (84532,'${sale.coreAddress}','${sale.nftAddress}',
+        '${sale.expectedCoreCodeHash}','${sale.expectedNftCodeHash}') ON CONFLICT DO NOTHING;
+      DO $test$ DECLARE r artsoul_private.ordinary_registration_ranges; BEGIN
+        r := ROW(84532,'${sale.coreAddress}',10,'${sale.blockHash}',100,'${sale.blockHash}',1000100,'${sale.blockHash}',1,1);
+        BEGIN INSERT INTO artsoul_private.ordinary_registration_ranges VALUES (r.*); RAISE EXCEPTION 'oversize accepted';
+        EXCEPTION WHEN check_violation THEN NULL; END;
+        r.through_block := 999999; r.work_count_after := 2;
+        BEGIN INSERT INTO artsoul_private.ordinary_registration_ranges VALUES (r.*); RAISE EXCEPTION 'nonempty accepted';
+        EXCEPTION WHEN check_violation THEN NULL; END;
+        r.work_count_after := 1; INSERT INTO artsoul_private.ordinary_registration_ranges VALUES (r.*);
+      END $test$; ROLLBACK;`);
+  });
   await t.test('only server reads can access ordinary receipt and health projections', () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
-      for (const table of ['ordinary_worker_status', 'ordinary_paid_auction_receipts','ordinary_visibility_decisions','active_ordinary_registrations']) {
+      for (const table of ['ordinary_worker_status', 'ordinary_paid_auction_receipts','ordinary_visibility_decisions','active_ordinary_registrations','first_work_history_checkpoint']) {
         assert.equal(query(`SELECT has_table_privilege('${role}','artsoul_private.${table}',
           'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')`), 'f');
       }
-      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint', 'ordinary_artwork_auction_receipts','ordinary_catalog_visibility','ordinary_catalog_receipts']) {
+      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint', 'ordinary_artwork_auction_receipts','ordinary_catalog_visibility','ordinary_catalog_receipts','ordinary_catalog_history_receipts']) {
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','SELECT')`), role === 'service_role' ? 't' : 'f');
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','INSERT,UPDATE,DELETE')`), 'f');
       }

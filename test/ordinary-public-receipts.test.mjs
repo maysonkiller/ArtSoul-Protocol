@@ -13,6 +13,39 @@ const sale = { token_id: mint.tokenId, auction_id: record.auctionId, first_colle
   price_wei: '1000000000000000', sale_hash: record.transactionHash, sale_block: record.blockNumber,
   sale_log: record.settlementLogIndex, mint_log: mint.transferLogIndex, mint_time: '2026-11-26T22:00:00Z' };
 const emptySale = Object.fromEntries(Object.keys(sale).map(key => [key, null]));
+test('complete history and current owner expire together while the verified bid stays visible', async t => {
+  const previous = process.env;
+  process.env = {...previous,ARTSOUL_ORDINARY_RECEIPTS_ENABLED:'true',ARTSOUL_ACTIVE_ORDINARY_CATALOG:'true',
+    ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA:record.coreAddress,ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA:record.nftAddress,
+    ARTSOUL_ORDINARY_HISTORY_CHECKPOINT_ENABLED:'true',SUPABASE_URL:'https://receipts.test',SUPABASE_SERVICE_ROLE_KEY:'test'};
+  t.after(() => {process.env=previous;});
+  const work = {...registration,...sale,open_hash:'0x'+'1'.repeat(64),open_block:63601279,open_log:4,
+    open_time:'2026-11-25T21:28:44Z',start_wei:sale.price_wei,duration_seconds:86400,close_log:5,
+    payment_deadline:'2026-11-27T21:49:37Z',metadata_uri_hex:'00',catalog_title:null,
+    bid_hash:'0x'+'2'.repeat(64),bid_block:64030831,bid_log:1,extended_log:2,bid_time:'2026-11-26T21:20:35Z',
+    new_deadline:'2026-11-26T21:38:44Z',history_block:66990498,history_hash:'0x'+'3'.repeat(64),history_time:'2026-12-03T17:46:08Z'};
+  let visible=true;
+  t.mock.method(globalThis,'fetch',async input => {
+    const url=new URL(input);
+    assert.equal(url.pathname,'/rest/v1/ordinary_catalog_history_receipts');
+    return Response.json(visible?[work]:[],{headers:{'content-range':visible?'0-0/1':'*/0'}});
+  });
+  const {default: cards}=await import('../src/api/routes/public/artworks.js');
+  for (const height of [66990498,null]) {
+    work.history_block=height;
+    const timeline=(await invoke(provenance)).body;
+    const card=(await invoke(cards)).body.data[0];
+    assert.equal(timeline.complete,Boolean(height));
+    assert.equal(card.ownership_status,height?'verified':'unavailable');
+    assert.equal(card.current_owner_address,timeline.roles.current_owner_address);
+    assert.equal(card.current_owner_address,height?mint.firstCollector:null);
+    assert.equal(timeline.verified_through?.block_number,height??undefined);
+    assert.ok(timeline.events.some(e=>e.type==='bid_accepted' && e.price==='0.001'));
+    assert.ok(timeline.events.some(e=>e.type==='auction_extended' && e.log_index===2));
+  }
+  visible=false;
+  assert.equal((await invoke(provenance)).code,404);
+});
 const invoke = async (handler, extra = {}, base = query) => {
   const res = { headers: {}, setHeader(k,v) { this.headers[k] = v; }, status(code) { this.code = code; return this; },
     json(body) { this.body = body; } };

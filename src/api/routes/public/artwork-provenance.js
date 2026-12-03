@@ -226,11 +226,20 @@ function receiptTimelineResponse(work) {
   const settlements = work.token_id ? [{ auction_id: work.auction_id, token_id: work.token_id, winner: work.first_collector,
     final_price: work.price_wei, settlement_status: 'completed', transaction_hash: work.sale_hash,
     block_number: work.sale_block, log_index: work.sale_log, indexed_at: work.mint_time }] : [];
+  const events = buildTimeline({ artwork: work, settlements, auctions, endings, resaleHistory: [], listingEvents: [] });
+  if (work.bid_hash) {
+    const bid = {transaction_hash:work.bid_hash,block_number:work.bid_block,recorded_at:work.bid_time,auction_id:work.auction_id};
+    events.push({...bid,type:'bid_accepted',log_index:work.bid_log,bidder_address:work.first_collector,price:weiToEth(work.price_wei)},
+      {...bid,type:'auction_extended',log_index:work.extended_log,new_deadline:work.new_deadline});
+    events.sort(projectionOrder);
+  }
+  const complete = Boolean(work.history_block);
   return { statusCode: 200, body: { success: true, source: 'ordinary_artwork_receipts', chain_id: work.chain_id,
     artwork_id: work.artwork_id, core_address: work.core_address, nft_address: work.nft_address,
-    roles: { creator_address: work.creator, first_collector_address: work.first_collector, current_owner_address: null },
-    events: buildTimeline({ artwork: work, settlements, auctions, endings, resaleHistory: [], listingEvents: [] }),
-    complete: false, truncated_sources: ['lifecycle', 'transfers'] } };
+    roles: { creator_address: work.creator, first_collector_address: work.first_collector,
+      current_owner_address: complete ? work.first_collector : null },
+    ...(complete && {verified_through:{block_number:work.history_block,block_hash:work.history_hash,block_time:work.history_time}}),
+    events, complete, truncated_sources: complete ? [] : ['lifecycle', 'transfers'] } };
 }
 
 export default async function handler(req, res) {

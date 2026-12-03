@@ -1471,7 +1471,9 @@ function receiptCard(work) {
     block_number: work.block_number, registration_log_index: work.log_index, transaction_hash: work.transaction_hash,
     minted: work.token_id ? true : null, token_id: work.token_id, mint_transaction_hash: work.sale_hash,
     primary_sale_eth: work.token_id ? weiToEth(work.price_wei) : null,
-    auction_winner_address: work.first_collector, current_owner_address: null, ownership_status: 'unavailable',
+    auction_winner_address: work.first_collector, current_owner_address: work.history_block ? work.first_collector : null,
+    ownership_status: work.history_block ? 'verified' : 'unavailable',
+    ...(work.history_block && {ownership_block:work.history_block, ownership_block_time:work.history_time}),
     ownership_profiles: Object.fromEntries([work.creator, work.first_collector].filter(Boolean).map(wallet => [wallet, null])),
     bids: []
   };

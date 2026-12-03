@@ -56,22 +56,34 @@ async function readRows({ chain, core, nft }, filters, limit, count = false, auc
     'auction_id::text,token_id::text,price_wei::text,first_collector,sale_hash,sale_block,sale_log,mint_log,mint_time';
   try {
     const activeCatalog = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
-    const view = activeCatalog ? 'ordinary_catalog_receipts' : auctionEvents ? 'ordinary_artwork_auction_receipts' : 'ordinary_artwork_receipts';
-    const fields = auctionEvents ? select + ',open_hash,open_block,open_log,open_time,start_wei::text,duration_seconds,close_log,payment_deadline' : select;
+    const history = activeCatalog && process.env.ARTSOUL_ORDINARY_HISTORY_CHECKPOINT_ENABLED === 'true';
+    const view = history ? 'ordinary_catalog_history_receipts' : activeCatalog ? 'ordinary_catalog_receipts'
+      : auctionEvents ? 'ordinary_artwork_auction_receipts' : 'ordinary_artwork_receipts';
+    const withAuction = auctionEvents || history;
+    const fields = withAuction ? select + ',open_hash,open_block,open_log,open_time,start_wei::text,duration_seconds,close_log,payment_deadline' : select;
     const response = await supabaseRest(view + '?' + new URLSearchParams({
-      select: activeCatalog ? fields + ',metadata_uri_hex,catalog_title' : fields, chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
+      select: fields + (activeCatalog ? ',metadata_uri_hex,catalog_title' : '') +
+        (history ? ',bid_hash,bid_block,bid_log,extended_log,bid_time,new_deadline,history_block,history_hash,history_time' : ''),
+      chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
       ...filters, limit
     }), count ? { headers: { Prefer: activeCatalog ? 'count=exact' : 'count=estimated' }, includeContentRange: true } : {});
     const rows = count ? response.data : response;
     if (!Array.isArray(rows) || rows.length > limit) throw new Error();
     for (const row of rows) {
+      if (history && row.bid_hash !== null && (!hash(row.bid_hash) || row.artwork_id!=='1' || row.token_id!=='1' ||
+          row.auction_id!=='1' || ![row.open_block,row.bid_block,row.bid_log,row.extended_log,row.sale_block].every(index) ||
+          !(row.open_block<row.bid_block && row.bid_block<row.sale_block && row.extended_log===row.bid_log+1) ||
+          !(Date.parse(row.open_time)<Date.parse(row.bid_time) && Date.parse(row.bid_time)<Date.parse(row.new_deadline) &&
+            Date.parse(row.new_deadline)<Date.parse(row.mint_time)))) throw new Error();
+      if (history && row.history_block !== null && (!row.bid_hash || !index(row.history_block) || row.history_block<row.sale_block ||
+          !hash(row.history_hash) || !(Date.parse(row.history_time)>=Date.parse(row.mint_time)))) throw new Error();
       if (activeCatalog && (typeof row.metadata_uri_hex !== 'string' || row.metadata_uri_hex.length > 4096 ||
           !/^(?:[0-9a-f]{2})+$/.test(row.metadata_uri_hex) ||
           !(row.catalog_title === null || typeof row.catalog_title === 'string'))) throw new Error();
       if (row.chain_id !== chain || row.core_address !== core || row.nft_address !== nft || !uint(row.artwork_id) ||
         !wallet(row.creator) || !index(row.block_number) || !index(row.log_index) || !hash(row.transaction_hash)) throw new Error();
       const noSale = saleFields.every(field => row[field] === null);
-      if (auctionEvents && !auctionFields.every(field => row[field] === null)) {
+      if (withAuction && !auctionFields.every(field => row[field] === null)) {
         if (noSale || !hash(row.open_hash) || !index(row.open_block) || !index(row.open_log) || !index(row.close_log) ||
             row.open_block < row.block_number || (row.open_block === row.block_number && row.open_log <= row.log_index) ||
             row.open_block > row.sale_block || (row.open_block === row.sale_block && row.open_log >= row.close_log) ||

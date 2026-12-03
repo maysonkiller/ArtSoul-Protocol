@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the verified Base Sepolia history of the first ArtSoul work
+
+[Timer]
+OnBootSec=45
+OnUnitInactiveSec=2min
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target
