@@ -33,10 +33,10 @@ function responses() {
                 token_id: mint.tokenId, first_collector_address: mint.firstCollector }] }
     };
 }
-function check(fixtures, discovery = false) {
-    return checkPublicPilotRouting('https://pilot.example', { now: () => now, reviewedSource, discovery, fetchImpl: async (url, options) => {
+function check(fixtures, options = {}) {
+    return checkPublicPilotRouting('https://pilot.example', { now: () => now, reviewedSource, ...options, fetchImpl: async (url, requestOptions) => {
         assert.equal(url.origin, 'https://pilot.example');
-        assert.equal(options.redirect, 'error');
+        assert.equal(requestOptions.redirect, 'error');
         if (url.pathname === '/api/public/artworks' && url.searchParams.get('limit') === '200') {
             assert.equal(url.search, '?limit=200');
             return Response.json(fixtures.gallery);
@@ -114,10 +114,10 @@ function discoveryFixtures() {
 
 test('the normal gallery opens a visible signed registration alongside an older work with the same number', async () => {
     const fixtures = discoveryFixtures();
-    assert.equal((await check(fixtures, true)).matched, true);
+    assert.equal((await check(fixtures, { discovery: true })).matched, true);
     fixtures['/contracts-config.js'] += ' /* old publishing configuration */';
     fixtures['/api/public/artwork-provenance'].complete = false;
-    const report = await check(fixtures, true);
+    const report = await check(fixtures, { discovery: true });
     assert.equal(report.matched, false);
     assert.deepEqual(report.results.filter(result => !result.passed).map(result => result.surface), ['browser', 'provenance']);
 });
@@ -127,13 +127,13 @@ test('discovery follows a registration after its qualified detail gains ownershi
     const card = fixtures.details[2].data[0];
     Object.assign(card, {source:'v41_projection', minted:false, token_id:''});
     delete card.mint_transaction_hash;
-    assert.equal((await check(fixtures, true)).matched, true);
+    assert.equal((await check(fixtures, { discovery: true })).matched, true);
     Object.assign(card, {minted:true, ownership_status:'verified', token_id:mint.tokenId, mint_transaction_hash:record.transactionHash});
-    assert.equal((await check(fixtures, true)).matched, true);
+    assert.equal((await check(fixtures, { discovery: true })).matched, true);
     Object.assign(fixtures.page.data[0], {token_id:mint.tokenId, mint_transaction_hash:record.transactionHash});
-    assert.equal((await check(fixtures, true)).matched, true);
+    assert.equal((await check(fixtures, { discovery: true })).matched, true);
     card.mint_transaction_hash = registration.transactionHash;
-    assert.equal((await check(fixtures, true)).matched, false);
+    assert.equal((await check(fixtures, { discovery: true })).matched, false);
 });
 
 test('stale code, missing catalog advertisement, wrong issuer and hidden or changed receipts fail discovery', async t => {
@@ -152,7 +152,49 @@ test('stale code, missing catalog advertisement, wrong issuer and hidden or chan
     for (const [name, change] of Object.entries(cases)) await t.test(name, async () => {
         const fixtures = discoveryFixtures();
         change(fixtures);
-        const report = await check(fixtures, true);
+        const report = await check(fixtures, { discovery: true });
+        assert.deepEqual(report.results.filter(result => !result.passed).map(result => result.surface), ['gallery']);
+    });
+});
+
+function activeCatalogFixtures() {
+    const fixtures = discoveryFixtures();
+    const signedWork = fixtures['/api/public/artworks'].data[0];
+    fixtures.gallery = { success: true, data: [fixtures.page.data[0], { ...signedWork }] };
+    fixtures['/assets/gallery-current.js'] = 'loadArtworks()';
+    fixtures['/artwork/1'] = fixtures['/artwork/2'];
+    fixtures.details[1] = { success: true, data: [{ ...signedWork, source: 'v41_projection' }] };
+    return fixtures;
+}
+
+test('active catalog follows the signed work from the default feed without a registration supplement', async () => {
+    const fixtures = activeCatalogFixtures();
+    delete fixtures.page;
+    const report = await check(fixtures, { activeCatalog: true });
+    assert.equal(report.results.length, 5);
+    assert.deepEqual(report.results.filter(result => !result.passed), []);
+});
+
+test('supplementary or directly accessible receipts cannot mask a broken active catalog', async t => {
+    const cases = {
+        'empty default feed': f => { f.gallery.data = []; },
+        'old works with no contract addresses': f => { delete f.gallery.data[0].core_address; },
+        'mixed pairs with the same work number': f => { f.gallery.data.push({ ...f.gallery.data[1], core_address: nftAddress }); },
+        'wrong chain': f => { f.gallery.data[0].chain_id = 8453; },
+        'incomplete work link': f => { delete f.gallery.data[0].id; },
+        'hidden work in the default feed': f => { f.gallery.data[0].moderation_hidden = true; },
+        'reviewed work missing from the default feed': f => { f.gallery.data.pop(); },
+        'duplicate reviewed work': f => { f.gallery.data.push({ ...f.gallery.data[1] }); },
+        'different sale receipt in the feed': f => { f.gallery.data[1].mint_transaction_hash = registration.transactionHash; },
+        'listing resolves to a different registration': f => { f.details[1].data[0].registration_log_index += 1; },
+        'qualified artwork link fails to open': f => { delete f['/artwork/1']; }
+    };
+    for (const [name, change] of Object.entries(cases)) await t.test(name, async () => {
+        const fixtures = activeCatalogFixtures();
+        fixtures.gallery.receipt_catalog = scope;
+        fixtures['/assets/gallery-current.js'] = 'loadArtworks(model.receipt_catalog)';
+        change(fixtures);
+        const report = await check(fixtures, { activeCatalog: true });
         assert.deepEqual(report.results.filter(result => !result.passed).map(result => result.surface), ['gallery']);
     });
 });

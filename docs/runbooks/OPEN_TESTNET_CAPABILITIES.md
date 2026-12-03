@@ -2,6 +2,24 @@
 
 The December 2, 2026 checks below used the ordinary public website and read-only requests. The [entry decision](../testnet/CONTROLLED_BETA_ENTRY.md) governs when to invite participants. The approved entry is open to everyone once the advertised journeys work.
 
+## Active catalog on the existing hosting
+
+The December 3 founder decision keeps the current Vercel and Supabase projects. The interactive testnet will use the replacement Base Sepolia pair for new publications and all default market views. Preserve the prototype records and media in place. Previously shared links should open their original registration in a read-only archive. Keep withdrawals available to earlier creditors against the Core that holds their funds.
+
+This switch is pending. In the [interactive preview](https://artsoul-63hmo985q-maysonkiller-be9112b5.vercel.app/gallery), the default artwork list still returned 39 earlier records. The replacement pair's separately queried registration 1 and NFT 1 matched their signed sale for 0.001 test ETH. Registration 2 was already on chain but missing from that index. Both contract generations have works numbered 1 and 2.
+
+1. Resume the two [existing worker streams](ORDINARY_TESTNET_WORKERS.md) in the private issuer tables. Advance from the stored checkpoints and verify the missing receipts against finalized blocks. Verify opening, bidding and closing events separately from the registration and NFT streams.
+2. Resolve artwork and auction numbers within their network and Core, and token numbers within their network and NFT contract. Apply the same identities to moderation, links, search, bookmarks, cached responses and totals. Exercise both registrations numbered 1, including a moderation change confined to its issuer, in an isolated test.
+3. Check the real preview with the replacement pair selected across the home page, gallery, profile, search and wallet actions. An unavailable index should show an unavailable state. Open a shared link in a fresh tab, compare its registration and sale, and visit an old link to check its archive destination. Keep the public domain on its existing deployment until the preview meets these checks.
+
+Run the following read-only check on the interactive candidate. On December 3 it passed browser configuration and the direct artwork receipt. The three outstanding checks were the default gallery, complete provenance and live indexer status. The earlier discovery check also accepted a registration shown alongside prototype works.
+
+```sh
+node scripts/check-public-pilot-routing.mjs https://artsoul-63hmo985q-maysonkiller-be9112b5.vercel.app --active-catalog
+```
+
+At mainnet launch, start a separate Base (8453) catalog and keep Base Sepolia (84532) history available under its original network. The site can retain profiles and licensed media. An artist who wants a mainnet work can reuse those files and register it on the new Core. Its first settlement establishes its mainnet NFT and sale history. Testnet balances, floor prices, ownership and Genesis eligibility never seed mainnet records. [Base networks](https://docs.base.org/get-started/connect-to-base)
+
 ## What a visitor could reach
 
 | Journey | Observation on December 2 | Evidence still needed for the public launch |

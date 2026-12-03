@@ -65,10 +65,13 @@ function checkHistory(data) {
         sameAddress(event.first_collector_address, minted.firstCollector)), 'The timeline is missing a reviewed receipt');
 }
 
-async function checkGalleryJourney(base, request, read) {
+async function checkGalleryJourney(base, request, read, activeCatalog) {
     const html = (await read('/gallery', 'text')).replace(/<!--[\s\S]*?-->/g, '');
     const entry = html.match(/<script\b[^>]*\ssrc=["'](\/(?:assets\/gallery-[\w-]+\.js|src\/entries\/gallery\.jsx)(?:\?[^"'#]*)?)["'][^>]*>/i);
-    assert.ok(entry && (await read(entry[1], 'text')).includes('receipt_catalog'),
+    assert.ok(entry, 'The gallery route did not serve its page');
+    const galleryScript = await read(entry[1], 'text');
+    assert.ok(galleryScript.trim(), 'The gallery entry is empty');
+    if (!activeCatalog) assert.ok(galleryScript.includes('receipt_catalog'),
         'The served gallery does not enable its registration view');
 
     // Exercise the same list validation, link builder and detail lookup as the
@@ -82,9 +85,22 @@ async function checkGalleryJourney(base, request, read) {
     } }, { timeout: 1000 });
     const db = window.ArtSoulDB, urls = window.ArtSoulArtworkUrl;
     const feed = await db.getPublicProjectionArtworks({ limit: 200 }, true);
-    assert.ok(matchesPair(feed.receipt_catalog), 'The normal gallery does not advertise the reviewed registration catalog');
-    const page = await db.getOrdinaryRegistrationPage(feed.receipt_catalog, null);
-    const row = page.data[0];
+    let row;
+    if (activeCatalog) {
+        assert.ok(feed.length, 'The default gallery feed has no visible work');
+        const scopedCards = feed.filter(card => matchesPair(card) && card.moderation_hidden !== true &&
+            card.id === `v41:${record.chainId}:${card.artwork_id}` && urls.artworkPath(card.id, card));
+        assert.equal(scopedCards.length, feed.length,
+            `Only ${scopedCards.length}/${feed.length} default gallery cards are visible and linked to the reviewed pair`);
+        const signedWork = feed.filter(card => card.artwork_id === record.registration.artworkId);
+        assert.equal(signedWork.length, 1, 'The signed work must appear once in the default gallery feed');
+        [row] = signedWork;
+        checkCard({ success: true, data: signedWork });
+    } else {
+        assert.ok(matchesPair(feed.receipt_catalog), 'The normal gallery does not advertise the reviewed registration catalog');
+        const page = await db.getOrdinaryRegistrationPage(feed.receipt_catalog, null);
+        row = page.data[0];
+    }
     assert.ok(row, 'The gallery registration list has no visible work');
     const detailUrl = new URL(urls.artworkPath(row.id, row), base);
     const issuer = urls.currentArtworkIssuer(detailUrl);
@@ -104,7 +120,8 @@ async function checkGalleryJourney(base, request, read) {
         'Opening the gallery registration does not resolve the same visible receipt');
 }
 
-export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now = Date.now, reviewedSource = reviewedConfig, discovery = false } = {}) {
+export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now = Date.now, reviewedSource = reviewedConfig, discovery = false, activeCatalog = false } = {}) {
+    if (discovery && activeCatalog) throw new Error('Choose either --discovery or --active-catalog.');
     const base = new URL(origin);
     if (base.origin !== origin || !['https:', 'http:'].includes(base.protocol) ||
         (base.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname))) {
@@ -136,8 +153,8 @@ export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now =
         artwork: async () => checkCard(await read('/api/public/artworks?' + work, 'json')),
         provenance: async () => checkHistory(await read('/api/public/artwork-provenance?' + work, 'json'))
     };
-    if (discovery) {
-        checks.gallery = () => checkGalleryJourney(base, request, read);
+    if (discovery || activeCatalog) {
+        checks.gallery = () => checkGalleryJourney(base, request, read, activeCatalog);
     }
     const results = await Promise.all(Object.entries(checks).map(async ([surface, check]) => {
         try {
@@ -153,11 +170,13 @@ export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now =
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const args = process.argv.slice(2);
-    const origins = args.filter(arg => arg !== '--discovery');
+    const origins = args.filter(arg => arg !== '--discovery' && arg !== '--active-catalog');
     if (origins.length > 1 || origins.some(arg => arg.startsWith('--'))) {
-        throw new Error('Usage: node scripts/check-public-pilot-routing.mjs [origin] [--discovery]');
+        throw new Error('Usage: node scripts/check-public-pilot-routing.mjs [origin] [--discovery | --active-catalog]');
     }
-    const report = await checkPublicPilotRouting(origins[0] || 'https://artsoulprotocol.com', { discovery: args.includes('--discovery') });
+    const report = await checkPublicPilotRouting(origins[0] || 'https://artsoulprotocol.com', {
+        discovery: args.includes('--discovery'), activeCatalog: args.includes('--active-catalog')
+    });
     console.log(JSON.stringify(report, null, 2));
     if (!report.matched) process.exitCode = 1;
 }
