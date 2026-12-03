@@ -1470,6 +1470,7 @@ function receiptCard(work) {
     title: `Artwork #${work.artwork_id}`, creator: work.creator, creator_id: work.creator,
     block_number: work.block_number, registration_log_index: work.log_index, transaction_hash: work.transaction_hash,
     minted: work.token_id ? true : null, token_id: work.token_id, mint_transaction_hash: work.sale_hash,
+    primary_sale_eth: work.token_id ? weiToEth(work.price_wei) : null,
     auction_winner_address: work.first_collector, current_owner_address: null, ownership_status: 'unavailable',
     ownership_profiles: Object.fromEntries([work.creator, work.first_collector].filter(Boolean).map(wallet => [wallet, null])),
     bids: []
@@ -1523,7 +1524,8 @@ async function activeCatalogResponse(query, lookup) {
   const data = filterCards(page.data, query);
   const last = page.data.at(-1);
   return { cacheControl: 'private, no-store', body: { success: true, source: 'ordinary_artwork_receipts', data, count: data.length,
-    active_catalog: { chain_id: receiptIssuer.chain, core_address: receiptIssuer.core, nft_address: receiptIssuer.nft },
+    active_catalog: { chain_id: receiptIssuer.chain, core_address: receiptIssuer.core, nft_address: receiptIssuer.nft,
+      market_activity_available: false },
     ...(!lookup && !creatorScope && { next_before_artwork_id: page.nextBefore }),
     ...(creatorScope && { creator_page: { has_more: page.hasMore, next_cursor: page.hasMore ? `${last.block_number}:${last.chain_id}:${last.artwork_id}` : null } }),
     complete: false, public_metrics: null, suppressed_artwork_ids: [], warnings: [] } };

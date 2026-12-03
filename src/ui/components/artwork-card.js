@@ -438,6 +438,10 @@
     // A single contextual row, rather than repeated mint/network/status chips.
     // A retained listing price is not an offer once the NFT is unlisted.
     function cardSummary(artwork = {}, now = Date.now()) {
+        if (artwork.source === 'ordinary_artwork_receipts') {
+            return artwork.primary_sale_eth ? { label: 'Primary sale', value: artwork.primary_sale_eth + ' test ETH' }
+                : { label: 'Status', value: 'Registration recorded' };
+        }
         const state = statusInfo(artwork, now);
         if (state.key === 'finalizing') return { label: 'Status', value: 'Updating' };
         if (state.key === 'ended_no_bids') return { label: 'Auction', value: 'Ended without bids' };
@@ -648,7 +652,13 @@
         return h('a', { className: 'artsoul-artwork-card artsoul-card-body', href: detailHref(artwork) },
             h('strong', { className: 'artsoul-card-title' }, artwork.title || `Artwork #${artwork.artwork_id}`),
             h('span', { className: 'artsoul-card-creator' }, 'Creator: ' + creatorLabel(artwork)),
-            h('span', { className: 'artsoul-card-status' }, artwork.token_id ? `Minted NFT #${artwork.token_id}` : 'Registration recorded'));
+            h('span', { className: 'artsoul-card-status' }, artwork.token_id ? `Minted NFT #${artwork.token_id}` : 'Registration recorded'),
+            artwork.auction_winner_address && h('span', { className: 'artsoul-card-creator' },
+                'First Collector: ' + shortId(artwork.auction_winner_address)),
+            artwork.token_id && h('span', { className: 'artsoul-card-creator' },
+                'Owner: ' + (shortId(artwork.current_owner_address) || 'Awaiting verification')),
+            artwork.primary_sale_eth && h('span', { className: 'artsoul-card-status' },
+                'Primary sale: ' + artwork.primary_sale_eth + ' test ETH'));
     }
 
     function cardActionItems(artwork = {}, config = {}) {

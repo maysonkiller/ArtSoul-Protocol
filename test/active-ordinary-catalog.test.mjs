@@ -62,7 +62,7 @@ test('active feed, qualified detail and creator pages use visible registrations 
   });
   const first = await get({ limit: '200' });
   assert.equal(first.code, 200);
-  assert.deepEqual(first.body.active_catalog, scope);
+  assert.deepEqual(first.body.active_catalog, { ...scope, market_activity_available: false });
   assert.equal(first.body.receipt_catalog, undefined);
   assert.equal(first.body.public_metrics, null);
   assert.equal(first.body.next_before_artwork_id, '2');
@@ -71,6 +71,8 @@ test('active feed, qualified detail and creator pages use visible registrations 
   const [sale] = next.body.data;
   assert.equal(next.body.next_before_artwork_id, null);
   assert.equal(sale.mint_transaction_hash, record.transactionHash);
+  assert.equal(sale.primary_sale_eth, '0.001');
+  assert.equal(first.body.data[0].primary_sale_eth, null);
   assert.equal(sale.current_owner_address, null);
   assert.equal(sale.auction_winner_address, buyer);
   assert.deepEqual((await get({ ...scope, artwork_id: '1' })).body.data, [sale]);

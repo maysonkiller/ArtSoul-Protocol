@@ -64,6 +64,8 @@ const { useState, useEffect, useMemo, useRef } = React;
             const isClassic = theme === 'classic';
             const isGlobalSearch = debouncedSearchQuery.trim() !== '';
             const collectionOverview = activeTab === 'collections' && !isGlobalSearch;
+            const marketPending = artworkCorpus?.active_catalog?.market_activity_available === false && !collectionOverview &&
+                (statusFilter === 'auction' || (!isGlobalSearch && ['live_auctions', 'marketplace'].includes(activeTab)));
             const isSearchPending = searchQuery.trim() !== debouncedSearchQuery.trim();
             const activeFilters = useMemo(() => ({
                 activeTab,
@@ -600,6 +602,8 @@ const { useState, useEffect, useMemo, useRef } = React;
                                     ? 'Loading artworks...'
                                     : loadError
                                     ? 'Artwork updates are temporarily unavailable.'
+                                    : marketPending
+                                    ? 'Current market activity is still being verified.'
                                     : isSearchPending
                                     ? 'Filtering loaded artworks...'
                                     : isGlobalSearch
@@ -637,7 +641,11 @@ const { useState, useEffect, useMemo, useRef } = React;
                         )}
                         {initialLoad ? (
                             <CardGridSkeleton className="gallery-results-grid" />
-                        ) : (loadError || failedPreviewCount > 0) && visibleGalleryCards.length === 0 ? null
+                        ) : marketPending ? <div className="gallery-empty-state">
+                            <h2>{activeTab === 'marketplace' ? 'Resale listings' : 'Live auctions'}</h2>
+                            <p>The catalog has verified artwork registrations. Live bidding and listing updates are currently unavailable here.</p>
+                            <a className="inline-block mt-4 underline" href="/gallery#all" onClick={() => { setActiveTab('all'); setStatusFilter('all'); }}>View all works</a>
+                        </div> : (loadError || failedPreviewCount > 0) && visibleGalleryCards.length === 0 ? null
                         : visibleGalleryCards.length === 0 ? (
                             <div className="gallery-empty-state">
                                 {(() => {

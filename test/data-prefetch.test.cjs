@@ -93,7 +93,7 @@ test('the homepage asks for the feed it actually renders', () => {
 
 test('the gallery starts its exact public feed once before page modules are ready', () => {
   const gallery = fs.readFileSync('src/entries/gallery.jsx', 'utf8');
-  const limit = Number(gallery.match(/getPublicProjectionArtworks\(\{\s*limit:\s*(\d+)/)?.[1]);
+  const limit = Number(gallery.match(/getPublicProjectionArtworks\(archive \? \{ view: 'archive', limit: \d+ \} : \{ limit: (\d+)/)?.[1]);
   assert.ok(Number.isFinite(limit), 'the opening gallery query has an explicit limit');
   const request = `/api/public/artworks?limit=${limit}`;
   for (const path of ['/gallery', '/gallery/', '/gallery.html']) {
@@ -102,6 +102,7 @@ test('the gallery starts its exact public feed once before page modules are read
     assert.deepEqual(calls[1].init, { method: 'GET', credentials: 'include' });
     assert.ok(api.take(request));
     assert.equal(api.take(request), null, 'a later refresh must issue a new request');
+    assert.deepEqual(run(path, '?archive=1').calls.map(call => call.url), ['/api/public/config']);
   }
 });
 

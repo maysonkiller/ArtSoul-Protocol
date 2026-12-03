@@ -27,15 +27,15 @@ const RUNTIME = {
   'src/ui/theme-manager.js': { version: 1, sha256: 'aba43648758927f8' },
   'src/ui/navigation-manager.js': { version: 8, sha256: '618e006edefcf241' },
   'src/ui/artwork-url.js': { version: 4, sha256: '48e73eece04d475c' },
-  'src/ui/components/artwork-card.js': { version: 56, sha256: 'f6e7af1919bfe2f9' },
+  'src/ui/components/artwork-card.js': { version: 57, sha256: 'b8b715f7e12124a4' },
   'contracts-integration.js': { version: 26, sha256: '5ecf1e56e69c3e1a' },
   'modal-system.js': { version: 2, sha256: 'dc931033974954d0' },
-  'webmcp-tools.js': { version: 51, sha256: '03c77ef1ca040fba' },
+  'webmcp-tools.js': { version: 52, sha256: '31ff0e3b108d6d5b' },
   'voice-phrase-bank.js': { version: 3, sha256: 'b0d57226d19bbb01' },
   'voice-commands.js': { version: 25, sha256: '70c350a91e8e2f9e' },
   'avatar-dropdown.js': { version: 77, sha256: '92f69d296aaa73b1' },
   'header-prepaint.js': { version: 12, sha256: '13b9bd8192b2ce51' },
-  'data-prefetch.js': { version: 8, sha256: 'd4e86ec4413887b4' },
+  'data-prefetch.js': { version: 9, sha256: '258e072646ba4689' },
   'base-network.js': { version: 2, sha256: 'bc527f32ea3df5f9' },
   'storage-image.js': { version: 3, sha256: '99078de8e41f962d' }
 };

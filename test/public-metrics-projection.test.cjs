@@ -146,7 +146,7 @@ test('homepage communicates the A11 promise, exactly three steps and four cached
 
   assert.match(api, /v41_public_metrics/);
   assert.match(api, /chain_id=eq\.84532&limit=1/);
-  assert.match(api, /public_metrics: isDirectArtworkLookup \? null : publicMetrics/);
+  assert.match(api, /public_metrics: isDirectArtworkLookup \|\| archive \? null : publicMetrics/);
   assert.match(client, /rows\.public_metrics = result\.public_metrics \|\| null/);
   assert.match(homepage, /renderHomepageMetrics\(artworks\?\.public_metrics\)/);
   assert.doesNotMatch(homepage, /fetch\([^)]*public.metrics/i);

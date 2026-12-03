@@ -136,6 +136,7 @@
     } else if (path === '/') {
         start('/api/public/artworks?limit=100');
     } else if (path === '/gallery') {
+        if (new URLSearchParams(window.location.search).get('archive') === '1') return;
         start('/api/public/artworks?limit=200');
     }
 })();

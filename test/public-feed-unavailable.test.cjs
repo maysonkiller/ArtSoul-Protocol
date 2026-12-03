@@ -112,7 +112,8 @@ async function galleryHarness(read, hash = '#discover') {
     ArtSoulDB: { getPublicProjectionArtworks: async (options, strict) => { assert.equal(strict, true); return read(options); } },
     ArtSoulArtworkCard: { hasSafeMedia: () => true, ReactCard: () => null, detailHref: art => '/artwork/' + art.id },
     ArtSoulDiscovery: { filterForGalleryTab: rows => rows } };
-  const render = vm.runInNewContext(code + '\nGalleryPage;', { React, window, document: { addEventListener() {} },
+  const { ordinaryRelease, earlierRecord, reviewedPair } = await import('../src/ui/pilot-catalog.js');
+  const render = vm.runInNewContext(code + '\nGalleryPage;', { React, window, ordinaryRelease, earlierRecord, reviewedPair, document: { addEventListener() {} },
     useAuctionExpiry: () => 0, CardGridSkeleton: function CardGridSkeleton() {}, setTimeout: () => 1, clearTimeout() {}, console: { error() {} } });
   let tree;
   const update = () => { stateIndex = refIndex = 0; tree = render(); if (!mounted) { mounted = true; effects.forEach(fn => fn()); } };
@@ -143,6 +144,16 @@ test('gallery genuine empty success retains its usual empty-state messaging', as
   await tick(); h.update();
   assert.match(h.text(), /Showing 0 artworks/);
   assert.doesNotMatch(h.text(), /temporarily unavailable/);
+});
+
+test('a registration catalog without market coverage does not claim that there are zero listings', async () => {
+  const data = Object.assign([], { active_catalog: { market_activity_available: false } });
+  for (const hash of ['#marketplace', '#live_auctions']) {
+    const h = await galleryHarness(() => data, hash);
+    await tick(); h.update();
+    assert.match(h.text(), /Live bidding and listing updates are currently unavailable/);
+    assert.doesNotMatch(h.text(), /Showing 0|No resale listings|Awaiting live/);
+  }
 });
 
 test('Collections links to drafting and verification regardless of artwork feed state or legacy labels', async () => {
