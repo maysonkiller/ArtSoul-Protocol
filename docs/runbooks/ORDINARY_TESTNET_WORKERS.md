@@ -55,10 +55,10 @@ Stopping both processes preserves all committed evidence. A subsequent start res
 
 The active catalog may use the existing ArtSoul Supabase project when the website is set to the reviewed Base Sepolia issuer. Its server reads issuer-qualified views. An earlier isolated guest deployment used a separate database. A preview should scope Vercel settings to its exact branch and check their targets before rebuilding.
 
-- Set `ARTSOUL_BROWSER_ISSUER=ordinary`, both reviewed Base Sepolia address pins, and `ARTSOUL_ORDINARY_RECEIPTS_ENABLED=true` and `ARTSOUL_ORDINARY_STATUS_ENABLED=true`.
-- Set `ARTSOUL_GUEST_SUPABASE_PROJECT_REF` to the dedicated project's ref. Point both `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` at its API origin. The guest branch build checks these settings before emitting the browser configuration.
+- For the active catalog set `ARTSOUL_ACTIVE_ORDINARY_CATALOG=true`, `ARTSOUL_BROWSER_ISSUER=ordinary`, both reviewed Base Sepolia address pins, `ARTSOUL_ORDINARY_RECEIPTS_ENABLED=true` and `ARTSOUL_ORDINARY_STATUS_ENABLED=true`.
+- Point `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` at the selected project's API origin. The earlier isolated guest branches additionally validate `ARTSOUL_GUEST_SUPABASE_PROJECT_REF` against their dedicated project.
 - Override `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_ANON_KEY` with that project's own credentials in Vercel. If an alias such as `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `SUPABASE_SERVICE_KEY` is configured, scope it to the same project and branch. Check the assignments by name only. The build compares origins and cannot establish the provenance of a secret.
-- Verify the five checks with `node scripts/check-public-pilot-routing.mjs https://YOUR-PREVIEW-HOST --discovery` and confirm Share opens the qualified work in a clean browser.
+- Verify the five checks with `node scripts/check-public-pilot-routing.mjs https://YOUR-PREVIEW-HOST --active-catalog` for the replacement catalog. Earlier previews that discover the replacement registration through an auxiliary list use `--discovery`. Confirm Share opens the qualified work in a clean browser.
 
 The host and the preview's server-side Supabase reader must use the same test database. Install the [worker status migration](../../sql/migrations/20261203000100_ordinary_worker_status.sql) there after the ordinary indexer migrations above. The dedicated host login needs SELECT, INSERT and UPDATE on the single private observation table, with access to its row under RLS. The API service role can only SELECT the projected view. Keep the PostgreSQL credential on the worker.
 

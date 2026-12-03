@@ -3,7 +3,7 @@ import { getModerationAccess } from '../../moderation-access.js';
 import { PUBLIC_PROFILE_SOURCE } from '../../profile-fields.js';
 import { readArtworkAuraKinds } from '../../platform-artwork-aura.js';
 import { withCatalogMintOrigins } from '../../catalog-mint-origin.js';
-import { receiptIssuer, activeOrdinaryReceiptPage, ordinaryReceiptRoute, historyCoversOrdinaryReceipt, readOrdinaryReceipts, readOrdinaryReceiptPage } from '../../ordinary-artwork-receipts.js';
+import { receiptIssuer, activeOrdinaryReceiptPage, ordinaryReceiptRoute, historyCoversOrdinaryReceipt, readOrdinaryReceipts, readOrdinaryReceiptPage, receiptOwnership } from '../../ordinary-artwork-receipts.js';
 import { earlierIssuer, earlierRecord } from '../../../ui/pilot-catalog.js';
 import { readAuraBorderSetting } from '../../aura-border-setting.js';
 import { allowedArtworkUrl, readArtworkMetadata } from '../../safe-artwork-fetch.js';
@@ -1463,6 +1463,7 @@ export async function readVisibleArtworkCards(chain, artworkIds, coreAddress, re
 }
 
 function receiptCard(work) {
+  const owner = receiptOwnership(work);
   return {
     id: `v41:${work.chain_id}:${work.artwork_id}`, source: 'ordinary_artwork_receipts',
     chain_id: work.chain_id, core_address: work.core_address, nft_address: work.nft_address,
@@ -1471,10 +1472,10 @@ function receiptCard(work) {
     block_number: work.block_number, registration_log_index: work.log_index, transaction_hash: work.transaction_hash,
     minted: work.token_id ? true : null, token_id: work.token_id, mint_transaction_hash: work.sale_hash,
     primary_sale_eth: work.token_id ? weiToEth(work.price_wei) : null,
-    auction_winner_address: work.first_collector, current_owner_address: work.history_block ? work.first_collector : null,
-    ownership_status: work.history_block ? 'verified' : 'unavailable',
-    ...(work.history_block && {ownership_block:work.history_block, ownership_block_time:work.history_time}),
-    ownership_profiles: Object.fromEntries([work.creator, work.first_collector].filter(Boolean).map(wallet => [wallet, null])),
+    auction_winner_address: work.first_collector, current_owner_address: owner?.address ?? null,
+    ownership_status: owner ? 'verified' : 'unavailable',
+    ...(owner && { ownership_block: owner.block, ...(owner.time && { ownership_block_time: owner.time }) }),
+    ownership_profiles: Object.fromEntries([work.creator, work.first_collector, owner?.address].filter(Boolean).map(wallet => [wallet, null])),
     bids: []
   };
 }
@@ -1490,7 +1491,7 @@ function receiptCardResponse(work, requestQuery) {
 
 export async function readActiveOrdinaryCatalog(options) {
   const { rows, hasMore } = await activeOrdinaryReceiptPage(options);
-  const data = await Promise.all(rows.map(async work => {
+  const media = await Promise.all(rows.map(async work => {
     let uri = '';
     try { uri = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(work.metadata_uri_hex, 'hex')); }
     catch { /* A registration can contain bytes that are not a media URL. */ }
@@ -1498,15 +1499,19 @@ export async function readActiveOrdinaryCatalog(options) {
     const metadata = mediaSource ? await loadMetadataCached(mediaSource) : {};
     const fields = publicMetadataFields(work, metadata);
     if (!metadata.name && !metadata.title && work.catalog_title) fields.title = work.catalog_title;
-    return { ...receiptCard(work), ...fields, metadata_uri: mediaSource,
-      moderation_hidden: false };
+    return { ...fields, metadata_uri: mediaSource, moderation_hidden: false };
   }));
+  let visible = rows;
   if (rows.length) {
     // Moderation or a new sale may have changed while fetching the media.
-    // Re-read the same visible page before releasing any metadata.
+    // Keep only media bound to the same visible registration, then project
+    // the current receipt and owner even when a checkpoint advanced mid-read.
     const current = await activeOrdinaryReceiptPage(options);
-    if (current.hasMore !== hasMore || JSON.stringify(current.rows) !== JSON.stringify(rows)) throw creatorUnavailable();
+    if (current.hasMore !== hasMore || current.rows.length !== rows.length || current.rows.some((row, i) =>
+      ['artwork_id','transaction_hash','metadata_uri_hex','catalog_title'].some(key => row[key] !== rows[i][key]))) throw creatorUnavailable();
+    visible = current.rows;
   }
+  const data = visible.map((work, i) => ({ ...receiptCard(work), ...media[i] }));
   return { data, hasMore, nextBefore: hasMore ? rows.at(-1).artwork_id : null };
 }
 

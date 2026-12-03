@@ -29,5 +29,13 @@ BEGIN
     EXECUTE format('CREATE POLICY ordinary_worker_lock ON artsoul_private.ordinary_issuers FOR UPDATE TO artsoul_ordinary_ingest USING (%s) WITH CHECK (false)',scope);
     GRANT UPDATE(checked_at,observed_at,through_block,through_hash) ON artsoul_private.ordinary_worker_status TO artsoul_ordinary_ingest;
     EXECUTE format('CREATE POLICY ordinary_worker_observe ON artsoul_private.ordinary_worker_status FOR UPDATE TO artsoul_ordinary_ingest USING (%s) WITH CHECK (%s)',scope,scope);
+    -- A restored store may already have the optional single-work checkpoint migration.
+    IF to_regclass('artsoul_private.first_work_history_checkpoint') IS NOT NULL THEN
+        GRANT SELECT, INSERT ON artsoul_private.first_work_history_checkpoint TO artsoul_ordinary_ingest;
+        GRANT UPDATE(through_block,through_hash,block_time,checked_at,complete)
+            ON artsoul_private.first_work_history_checkpoint TO artsoul_ordinary_ingest;
+        CREATE POLICY first_work_history_worker ON artsoul_private.first_work_history_checkpoint
+            TO artsoul_ordinary_ingest USING(chain_id=84532 AND artwork_id=1) WITH CHECK(chain_id=84532 AND artwork_id=1);
+    END IF;
 END
 $provision$;

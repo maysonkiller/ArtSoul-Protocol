@@ -1,6 +1,6 @@
 import { allowMethods, sendError, supabaseRest, validateArtworkId } from '../../backend.js';
 import { getModerationAccess } from '../../moderation-access.js';
-import { ordinaryReceiptRoute, historyCoversOrdinaryReceipt, readOrdinaryReceipts } from '../../ordinary-artwork-receipts.js';
+import { ordinaryReceiptRoute, historyCoversOrdinaryReceipt, readOrdinaryReceipts, receiptOwnership } from '../../ordinary-artwork-receipts.js';
 import { readNftOwnershipBoundary, readNftHistory, recheckNftOwnership, readWithNftOwnershipRetry } from '../../nft-ownership.js';
 
 const PUBLIC_CHAIN_IDS = new Set([84532, 11155111]);
@@ -226,20 +226,32 @@ function receiptTimelineResponse(work) {
   const settlements = work.token_id ? [{ auction_id: work.auction_id, token_id: work.token_id, winner: work.first_collector,
     final_price: work.price_wei, settlement_status: 'completed', transaction_hash: work.sale_hash,
     block_number: work.sale_block, log_index: work.sale_log, indexed_at: work.mint_time }] : [];
-  const events = buildTimeline({ artwork: work, settlements, auctions, endings, resaleHistory: [], listingEvents: [] });
+  const movements = work.token_movements?.slice(0, MAX_ROWS_PER_SOURCE) ?? [];
+  const resaleHistory = movements.filter(event => event.resale_wei !== null).map(event => ({
+    token_id: work.token_id, block_number: event.block_number, log_index: event.log_index - 1,
+    transaction_hash: event.transaction_hash, indexed_at: event.block_time,
+    seller: event.from_wallet, buyer: event.to_wallet, price: event.resale_wei
+  }));
+  const transfers = movements.map(event => ({ token_id: work.token_id, block_number: event.block_number,
+    log_index: event.log_index, transaction_hash: event.transaction_hash, recorded_at: event.block_time,
+    from_address: event.from_wallet, to_address: event.to_wallet }));
+  const events = buildTimeline({ artwork: work, settlements, auctions, endings, resaleHistory, listingEvents: [], transfers });
   if (work.bid_hash) {
     const bid = {transaction_hash:work.bid_hash,block_number:work.bid_block,recorded_at:work.bid_time,auction_id:work.auction_id};
     events.push({...bid,type:'bid_accepted',log_index:work.bid_log,bidder_address:work.first_collector,price:weiToEth(work.price_wei)},
       {...bid,type:'auction_extended',log_index:work.extended_log,new_deadline:work.new_deadline});
     events.sort(projectionOrder);
   }
-  const complete = Boolean(work.history_block);
+  const complete = Boolean(work.history_block && !work.token_moved);
+  const owner = receiptOwnership(work);
+  const transfersComplete = work.token_owner && Array.isArray(work.token_movements) && work.token_movements.length <= MAX_ROWS_PER_SOURCE;
   return { statusCode: 200, body: { success: true, source: 'ordinary_artwork_receipts', chain_id: work.chain_id,
     artwork_id: work.artwork_id, core_address: work.core_address, nft_address: work.nft_address,
     roles: { creator_address: work.creator, first_collector_address: work.first_collector,
-      current_owner_address: complete ? work.first_collector : null },
+      current_owner_address: owner?.address ?? null },
+    ...(work.token_owner && { token_verified_through: { block_number: work.token_through_block, block_hash: work.token_through_hash } }),
     ...(complete && {verified_through:{block_number:work.history_block,block_hash:work.history_hash,block_time:work.history_time}}),
-    events, complete, truncated_sources: complete ? [] : ['lifecycle', 'transfers'] } };
+    events, complete, truncated_sources: complete ? [] : transfersComplete ? ['lifecycle'] : ['lifecycle', 'transfers'] } };
 }
 
 export default async function handler(req, res) {
@@ -262,7 +274,7 @@ export default async function handler(req, res) {
     }
 
     const lookup = { chain: chainId, artworkId, core, nft };
-    const receiptRoute = scoped && process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED === 'true' ? await ordinaryReceiptRoute(lookup) : null;
+    const receiptRoute = scoped && process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED === 'true' ? await ordinaryReceiptRoute(lookup, { movements: true }) : null;
     if (receiptRoute?.partial) return receiptTimelineResponse(receiptRoute.work);
     const chainFilter = `eq.${chainId}`;
     const artworkFilter = `eq.${artworkId}`;

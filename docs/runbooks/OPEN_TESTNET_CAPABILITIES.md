@@ -10,10 +10,10 @@ The [guest preview](https://artsoul-i776u481v-maysonkiller-be9112b5.vercel.app/g
 
 The two [worker streams](ORDINARY_TESTNET_WORKERS.md) resumed on the existing host. Both advanced their saved checkpoints in the private issuer tables. Each independently checks finalized blocks through two providers. The reviewed auction opening and closing receipts were also retained. Earlier and replacement registrations with identical numbers have separate visibility decisions. The new receipt views, catalog API and browser links retain the issuing pair. The public domain continues to serve the previous release.
 
-At 18:08 UTC this preview passed three of the five release checks: browser configuration, direct artwork receipt and discovery from the default gallery. The public history still returned partial coverage. The public worker status returned 503 while the two historical streams were catching up. Keep these checks separate from the desktop and mobile browser results.
+At 18:08 UTC this preview passed three of the five release checks. At 18:30 UTC, after the two historical streams reached the same finalized block, [the hosted release](https://artsoul-g3gkbpwxw-maysonkiller-be9112b5.vercel.app/gallery) passed all five without a wallet: browser configuration, live issuer index, signed artwork and mint, full history of work 1 and default-gallery discovery. The two public registrations are works 1 and 2. A separate two-minute server task rechecks the auction and current owner of NFT 1 against two nodes. Both the index and the artwork history reported coverage through finalized block 66,996,830. The public domain and the prototype archive remain independent of this branch preview. Use the branch link below to verify subsequent releases.
 
 ```sh
-node scripts/check-public-pilot-routing.mjs https://artsoul-i776u481v-maysonkiller-be9112b5.vercel.app --active-catalog
+node scripts/check-public-pilot-routing.mjs https://artsoul-git-codex-active-sepolia-catalog-maysonkiller-be9112b5.vercel.app --active-catalog
 ```
 
 At mainnet launch, start a separate Base (8453) catalog and keep Base Sepolia (84532) history available under its original network. The site can retain profiles and licensed media. An artist who wants a mainnet work can reuse those files and register it on the new Core. Its first settlement establishes its mainnet NFT and sale history. Testnet balances, floor prices, ownership and Genesis eligibility never seed mainnet records. [Base networks](https://docs.base.org/get-started/connect-to-base)

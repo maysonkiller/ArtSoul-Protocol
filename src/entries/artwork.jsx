@@ -1392,7 +1392,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                         amount: event.winning_bid
                     },
                     bid_accepted: { title: 'Bid accepted', role: 'Bidder', address: event.bidder_address, amount: event.price },
-                    auction_extended: { title: 'Bidding extended' },
+                    auction_extended: { title: 'Bidding extended', deadline: event.new_deadline },
                     settlement_pending: {
                         title: 'Settlement window opened',
                         role: 'Highest Bidder',
@@ -2063,7 +2063,9 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                                 status: 'ready',
                                 historyKey,
                                 events: Array.isArray(projection.events) ? projection.events : [],
-                                complete: projection.complete !== false
+                                complete: projection.complete !== false,
+                                tokenHistoryCovered: Boolean(projection.token_verified_through &&
+                                    projection.truncated_sources?.length === 1 && projection.truncated_sources[0] === 'lifecycle')
                             }
                             : { status: 'unavailable', events: [], complete: false });
                     })();
@@ -3310,7 +3312,7 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     )}
                     {artwork.ownership_status === 'verified' && artwork.ownership_block && (
                         <p className="artwork-page-note">Verified through finalized block {artwork.ownership_block.toLocaleString('en-US')}
-                            {' · '}{new Date(artwork.ownership_block_time).toISOString().replace('T', ' ').slice(0, 19)} UTC</p>
+                            {artwork.ownership_block_time && ' · ' + new Date(artwork.ownership_block_time).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'}</p>
                     )}
 
                     <div className="artwork-page-people-list">
@@ -3387,6 +3389,9 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                                         <span className="provenance-event-marker" aria-hidden="true" />
                                         <div className="provenance-event-main">
                                             <strong>{view.title}</strong>
+                                            {view.deadline && (
+                                                <span>New deadline <time dateTime={view.deadline}>{formatProvenanceTime({ recorded_at: view.deadline })}</time></span>
+                                            )}
                                             {renderProvenanceAddress(view.role, view.address)}
                                             {renderProvenanceAddress(view.secondaryRole, view.secondaryAddress)}
                                             {formatProvenanceTime(event) && (
@@ -3408,7 +3413,9 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                     )}
                     {!provenanceState.complete && provenanceState.status === 'ready' && (
                         <p className="provenance-state-copy provenance-state-note">
-                            The full history is unavailable in this view.
+                            {provenanceState.tokenHistoryCovered
+                                ? 'Transfer history is verified. Some auction and listing events may still be missing.'
+                                : 'The full history is unavailable in this view.'}
                         </p>
                     )}
                 </HistoryPanel>

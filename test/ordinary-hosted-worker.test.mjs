@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { ordinaryDatabaseConnection } from '../scripts/sync-ordinary-history.mjs';
+import { ordinaryDatabaseConnection, syncOrdinaryHistory } from '../scripts/sync-ordinary-history.mjs';
 import { readRpc } from '../scripts/verify-treasury-safes.mjs';
 import config from '../scripts/ordinary-indexer/ecosystem.config.cjs';
 import check from '../scripts/ordinary-indexer/check.cjs';
@@ -37,6 +37,26 @@ test('PM2 fork import executes the worker CLI instead of leaving a silent online
         { encoding: 'utf8', env: { ...process.env, pm_exec_path: fileURLToPath(source) } });
     assert.equal(run.status, 1);
     assert.match(run.stderr, /Usage: node scripts\/sync-ordinary-history/);
+});
+
+test('a lagging finalized node cannot rewind the saved registration cursor or hide a conflicting hash', async () => {
+    const hash = n => '0x' + n.toString(16).padStart(64,'0');
+    const pair = { chainId: 84532, coreAddress: '0x' + '1'.repeat(40), nftAddress: '0x' + '2'.repeat(40),
+        expectedCoreCodeHash: hash(1), expectedNftCodeHash: hash(2) };
+    const origin = { fromBlock: 10, previousBlockHash: hash(9) };
+    const saved = { origin_block:10, origin_previous_hash:hash(9), through_block:20, through_hash:hash(20), work_count_after:'1',
+        nft_address:pair.nftAddress,core_code_hash:hash(1),nft_code_hash:hash(2),linked:true,complete:true };
+    const pool = { query: async query => { assert.match(query,/WITH recent/); return {rows:[saved]}; } };
+    const node = head => async (method,params) => {
+        if (method === 'eth_chainId') return '0x14a34';
+        assert.equal(method,'eth_getBlockByNumber');
+        const n = params[0] === 'finalized' ? head : Number(BigInt(params[0]));
+        return { number:'0x'+n.toString(16),hash:hash(n) };
+    };
+    const run = () => syncOrdinaryHistory({pool,pair,origin,registrationsOnly:true,maxBlocks:200,providers:[node(18),node(21)]});
+    assert.deepEqual(await run(),{status:'awaiting-finality',throughBlock:20,blockHash:hash(20),finalized:18});
+    saved.through_hash=hash(99);
+    await assert.rejects(run(),/disagree on the finalized block/);
 });
 
 test('the public Base endpoint receives adjacent bounded log filters in order', async () => {

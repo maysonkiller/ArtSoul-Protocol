@@ -5,12 +5,12 @@ import { readNftOwnershipBoundary, readNftOwnershipConfig } from './nft-ownershi
 // view serves only the separately reviewed Base Sepolia issuer during cutover.
 export const receiptIssuer = Object.freeze({ chain: 84532, core: '0xc4b756b6e3714e4bab6e7dd4965400f390403cd2',
   nft: '0x810dd5459c9cc5d82f13f8d52545a654ec0bbe4c' });
-export async function ordinaryReceiptRoute(lookup) {
+export async function ordinaryReceiptRoute(lookup, { movements = false } = {}) {
   const { chain, core, nft } = lookup;
   if (chain !== receiptIssuer.chain || core !== receiptIssuer.core || nft !== receiptIssuer.nft) return null;
   // The shared database still has chain-only legacy projections. They cannot
   // supply visibility, current ownership or lifecycle for this catalog.
-  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') return { partial: true, work: await readOrdinaryReceipts(lookup) };
+  if (process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true') return { partial: true, work: await readOrdinaryReceipts(lookup, { movements }) };
   const active = readNftOwnershipConfig();
   if (active?.coreAddress !== core || active?.nftAddress !== nft) return { partial: true, work: await readOrdinaryReceipts(lookup) };
   let boundary;
@@ -51,22 +51,65 @@ const saleFields = ['auction_id', 'token_id', 'price_wei', 'first_collector', 's
 
 const auctionFields = ['open_hash', 'open_block', 'open_log', 'open_time', 'start_wei', 'duration_seconds', 'close_log', 'payment_deadline'];
 
-async function readRows({ chain, core, nft }, filters, limit, count = false, auctionEvents = false) {
+const tokenFields = ['token_owner', 'token_last_block', 'token_last_log', 'token_through_block', 'token_through_hash'];
+
+function validateTokenHistory(row, movements) {
+  if (typeof row.token_moved !== 'boolean') throw unavailable();
+  if (tokenFields.every(key => row[key] === null)) {
+    if (movements && (!Array.isArray(row.token_movements) || row.token_movements.length)) throw unavailable();
+    return;
+  }
+  const { token_last_block: lastBlock, token_last_log: lastLog } = row;
+  if (!row.token_id || !wallet(row.token_owner) || !hash(row.token_through_hash) ||
+      ![lastBlock, lastLog, row.token_through_block].every(index) || lastBlock < row.sale_block ||
+      lastBlock > row.token_through_block || (lastBlock === row.sale_block && lastLog < row.mint_log)) throw unavailable();
+  const moved = lastBlock !== row.sale_block || lastLog !== row.mint_log;
+  if (moved !== row.token_moved || (!moved && row.token_owner !== row.first_collector)) throw unavailable();
+  if (row.history_block === row.token_through_block && row.history_hash !== row.token_through_hash) throw unavailable();
+  if (!movements) return;
+  if (!Array.isArray(row.token_movements) || row.token_movements.length > 201) throw unavailable();
+  let owner = row.first_collector, block = row.sale_block, log = row.mint_log;
+  for (const event of row.token_movements) {
+    if (!hash(event.transaction_hash) || !wallet(event.to_wallet) || event.from_wallet !== owner ||
+        !index(event.block_number) || !index(event.log_index) || event.block_number > lastBlock ||
+        event.block_number < block || (event.block_number === block && event.log_index <= log) ||
+        !(Date.parse(event.block_time) >= Date.parse(row.mint_time)) ||
+        (event.resale_wei !== null && (!uint(event.resale_wei) || event.log_index <= 1 || event.from_wallet === event.to_wallet))) throw unavailable();
+    owner = event.to_wallet; block = event.block_number; log = event.log_index;
+  }
+  if (row.token_movements.length <= 200 && (block !== lastBlock || log !== lastLog || owner !== row.token_owner)) throw unavailable();
+}
+
+export function receiptOwnership(work) {
+  if (work.token_owner && (work.token_moved || !work.history_block || work.token_through_block > work.history_block)) {
+    return { address: work.token_owner, block: work.token_through_block };
+  }
+  if (work.history_block && !work.token_moved) return { address: work.first_collector, block: work.history_block, time: work.history_time };
+  return null;
+}
+
+async function readRows({ chain, core, nft }, filters, limit, count = false, auctionEvents = false, movements = false, omitTokenView = false) {
   const select = 'chain_id,core_address,nft_address,artwork_id::text,creator,block_number,log_index,transaction_hash,' +
     'auction_id::text,token_id::text,price_wei::text,first_collector,sale_hash,sale_block,sale_log,mint_log,mint_time';
   try {
     const activeCatalog = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
     const history = activeCatalog && process.env.ARTSOUL_ORDINARY_HISTORY_CHECKPOINT_ENABLED === 'true';
-    const view = history ? 'ordinary_catalog_history_receipts' : activeCatalog ? 'ordinary_catalog_receipts'
+    const tokenHistory = activeCatalog && !omitTokenView && process.env.ARTSOUL_ORDINARY_TOKEN_HISTORY_ENABLED === 'true';
+    const view = tokenHistory ? 'ordinary_catalog_token_receipts' : history ? 'ordinary_catalog_history_receipts' : activeCatalog ? 'ordinary_catalog_receipts'
       : auctionEvents ? 'ordinary_artwork_auction_receipts' : 'ordinary_artwork_receipts';
     const withAuction = auctionEvents || history;
     const fields = withAuction ? select + ',open_hash,open_block,open_log,open_time,start_wei::text,duration_seconds,close_log,payment_deadline' : select;
     const response = await supabaseRest(view + '?' + new URLSearchParams({
       select: fields + (activeCatalog ? ',metadata_uri_hex,catalog_title' : '') +
-        (history ? ',bid_hash,bid_block,bid_log,extended_log,bid_time,new_deadline,history_block,history_hash,history_time' : ''),
+        (history ? ',bid_hash,bid_block,bid_log,extended_log,bid_time,new_deadline,history_block,history_hash,history_time' : '') +
+        (tokenHistory ? ',token_moved,' + tokenFields.join(',') + (movements ? ',token_movements' : '') : ''),
       chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
       ...filters, limit
-    }), count ? { headers: { Prefer: activeCatalog ? 'count=exact' : 'count=estimated' }, includeContentRange: true } : {});
+    }), count ? { headers: { Prefer: activeCatalog ? 'count=exact' : 'count=estimated' }, includeContentRange: true } : {}).catch(error => {
+      if (tokenHistory && ['42P01','PGRST204','PGRST205'].includes(error.details?.code)) return null;
+      throw error;
+    });
+    if (response === null && tokenHistory) return readRows({ chain, core, nft }, filters, limit, count, auctionEvents, movements, true);
     const rows = count ? response.data : response;
     if (!Array.isArray(rows) || rows.length > limit) throw new Error();
     for (const row of rows) {
@@ -83,6 +126,7 @@ async function readRows({ chain, core, nft }, filters, limit, count = false, auc
       if (row.chain_id !== chain || row.core_address !== core || row.nft_address !== nft || !uint(row.artwork_id) ||
         !wallet(row.creator) || !index(row.block_number) || !index(row.log_index) || !hash(row.transaction_hash)) throw new Error();
       const noSale = saleFields.every(field => row[field] === null);
+      if (tokenHistory) validateTokenHistory(row, movements);
       if (withAuction && !auctionFields.every(field => row[field] === null)) {
         if (noSale || !hash(row.open_hash) || !index(row.open_block) || !index(row.open_log) || !index(row.close_log) ||
             row.open_block < row.block_number || (row.open_block === row.block_number && row.open_log <= row.log_index) ||
@@ -105,10 +149,10 @@ function unavailable() {
   return Object.assign(new Error('Artwork receipts are temporarily unavailable.'), { statusCode: 503, code: 'ARTWORKS_UNAVAILABLE' });
 }
 
-export async function readOrdinaryReceipts(lookup) {
+export async function readOrdinaryReceipts(lookup, { movements = false } = {}) {
   const auctionEvents = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true' ||
     process.env.ARTSOUL_ORDINARY_AUCTION_RECEIPTS_ENABLED === 'true';
-  const { rows } = await readRows(lookup, { artwork_id: 'eq.' + lookup.artworkId }, 2, false, auctionEvents);
+  const { rows } = await readRows(lookup, { artwork_id: 'eq.' + lookup.artworkId }, 2, false, auctionEvents, movements);
   if (rows.length > 1 || (rows.length && rows[0].artwork_id !== lookup.artworkId)) throw unavailable();
   return rows[0] || null;
 }
