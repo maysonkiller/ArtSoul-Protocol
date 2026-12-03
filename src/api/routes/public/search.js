@@ -6,6 +6,7 @@ import { receiptIssuer } from '../../ordinary-artwork-receipts.js';
 import { readWithNftOwnershipResponse } from '../../nft-ownership.js';
 
 const CATEGORIES = ['artworks', 'auctions', 'artists'];
+const artworkNumber = /^(?:artwork[: ]+)?#?([0-9]+)$/i;
 const validId = value => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n ** 256n;
 const invalid = () => Object.assign(new Error('Enter a valid search and category.'), { code: 'INVALID_SEARCH', statusCode: 400 });
 const fingerprint = (query, category) => createHash('sha256').update(JSON.stringify([query, category])).digest('hex').slice(0, 24);
@@ -17,7 +18,7 @@ function parse(req, catalog = '') {
   const category = req.query?.category ?? 'all';
   if (!query || [...query].length > 100 || /[\u0000-\u001f\u007f]/u.test(query) ||
       !['all', ...CATEGORIES].includes(category)) throw invalid();
-  const explicit = query.match(/^(?:#|artwork[: ]+)?([0-9]+)$/i);
+  const explicit = query.match(artworkNumber);
   if (explicit ? !validId(explicit[1]) : [...query].length < 2) throw invalid();
   let before = null;
   if (req.query?.cursor !== undefined) {
@@ -37,7 +38,7 @@ async function activeSearch(input, catalog) {
   const { query, category, before } = input;
   const limit = category === 'all' ? 5 : 20;
   const groups = Object.fromEntries(CATEGORIES.map(key => [key, { items: [], hasMore: false }]));
-  const artworkId = query.match(/^(?:#|artwork[: ]+)?([1-9]\d*)$/i)?.[1];
+  const artworkId = query.match(artworkNumber)?.[1];
   const wallet = normalizeWallet(query);
   let next;
   const jobs = [];

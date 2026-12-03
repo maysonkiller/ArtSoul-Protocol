@@ -29,14 +29,17 @@ test('active catalog search resolves the registered work without consulting the 
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   } });
   const row = { chain_id: 84532, core_address: receiptIssuer.core, nft_address: receiptIssuer.nft, artwork_id: '1' };
-  const res = response();
-  await handler(() => assert.fail('Unexpected earlier market'), async options => {
+  const search = handler(() => assert.fail('Unexpected earlier market'), async options => {
     assert.deepEqual(options, { limit: 5, artworkId: '1' });
     return { data: [row], hasMore: false, nextBefore: null };
-  })({ query: { q: '#1' }, method: 'GET', headers: {} }, res);
-  assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body.groups.artworks.items, [row]);
-  assert.equal(res.body.groups.auctions.unavailable, true);
+  });
+  for (const q of ['#1', 'Artwork #1']) {
+    const res = response();
+    await search({ query: { q }, method: 'GET', headers: {} }, res);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.groups.artworks.items, [row]);
+    assert.equal(res.body.groups.auctions.unavailable, true);
+  }
 });
 function card(id,extra={}){return{artwork_id:id,chain_id:84532,title:'Public title',status:'auction',auction_end_time:'2099-01-01T00:00:00Z',...extra};}
 
