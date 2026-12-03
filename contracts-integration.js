@@ -217,6 +217,7 @@ const ORDINARY_ISSUER = Object.freeze({
 });
 const ORDINARY_CORE_ABI = [
     'function nft() view returns (address)',
+    'function paused() view returns (bool)',
     'function works(uint256) view returns (address creator,string metadataURI,uint256 activeAuction,uint256 floor)',
     'function auctions(uint256) view returns (uint256 artworkId,uint256 startPrice,uint256 originalEnd,uint256 end,uint256 deadline,address highestBidder,uint256 price,uint256 deposit,uint8 state,address firstCollector)',
     'function registerArtwork(string) returns (uint256)',
@@ -241,6 +242,7 @@ const ORDINARY_CORE_ABI = [
 ];
 
 const NFT_ABI = [
+    'event SettledArtworkIssued(uint256 indexed auctionId,uint256 indexed artworkId,uint256 indexed tokenId,address creator,address firstCollector)',
     'function totalSupply() view returns (uint256)',
     'function ownerOf(uint256 tokenId) view returns (address)',
     'function tokenURI(uint256 tokenId) view returns (string)',
@@ -639,13 +641,10 @@ class ArtSoulContracts {
         const issuer = this.ordinaryIssuer;
         if (issuer) this.assertOrdinaryPublicationScope(options);
         const core = this.coreContract;
+        await this.recheckReviewedAuction(options, core);
         const tx = await core.createAuction(artworkId, startPrice, durationSeconds);
         console.log('Creating V4.1 auction...', tx.hash);
-        try {
-            await options.onSubmitted?.(tx.hash);
-        } catch (error) {
-            console.warn('Auction submission persistence failed:', error);
-        }
+        await this.notifyAuctionSubmitted(options, tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
         if (issuer) {
             const event = await this.waitForEvent(receipt, 'AuctionOpened', core);
@@ -656,6 +655,22 @@ class ArtSoulContracts {
             await this.publishAuctionReceipt(receipt, 'AuctionCreated', {artworkId});
         }
         return receipt?.hash || tx.hash;
+    }
+
+    async recheckReviewedAuction(options, core) {
+        if (!options.beforeSubmit) return;
+        await options.beforeSubmit();
+        await this.assertExpectedWallet(options);
+        this.checkWalletIssuer(options, core, true);
+        options.assertCurrent?.();
+    }
+
+    async notifyAuctionSubmitted(options, hash) {
+        try {
+            await options.onSubmitted?.(hash);
+        } catch (error) {
+            console.warn('Auction submission notification failed:', error);
+        }
     }
 
     assertOrdinaryPublicationScope(options) {
@@ -744,9 +759,19 @@ class ArtSoulContracts {
         const auction = this.ordinaryIssuer || options.expectedArtworkId !== undefined ? await this.getAuctionStruct(auctionId) : null;
         await this.assertExpectedWallet(options);
         this.checkAuctionIssuer(options, auction, core, true);
+        await this.recheckReviewedAuction(options, core);
+        const issuer = this.ordinaryIssuer;
         const tx = await core.placeBid(auctionId, bidAmount, { value: deposit });
         console.log('Placing V4.1 deposit bid...', tx.hash);
+        await this.notifyAuctionSubmitted(options, tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
+        if (issuer) {
+            const event = await this.waitForEvent(receipt, 'BidAccepted', core);
+            if (event?.args?.auctionId !== auctionId || event.args.price !== bidAmount || event.args.deposit !== deposit ||
+                event.args.bidder.toLowerCase() !== options.expectedWallet.toLowerCase()) {
+                throw new Error('The bid receipt did not confirm the reviewed terms.');
+            }
+        }
         if (options.onExtension) {
             // Only a confirmed log from this bid's Core can move the local clock.
             for (const log of receipt?.logs || []) {
@@ -772,10 +797,19 @@ class ArtSoulContracts {
         if (this.ordinaryIssuer && Number(await core.dueAuctionAction(auctionId)) !== 1) throw new Error('This auction is not ready to close.');
         await this.assertExpectedWallet(options);
         this.checkAuctionIssuer(options, auction, core, true);
-        const tx = this.ordinaryIssuer ? await core.closeAuction(auctionId) : await core.endAuction(auctionId);
+        await this.recheckReviewedAuction(options, core);
+        const issuer = this.ordinaryIssuer;
+        const tx = issuer ? await core.closeAuction(auctionId) : await core.endAuction(auctionId);
         console.log('Ending V4.1 auction...', tx.hash);
+        await this.notifyAuctionSubmitted(options, tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
-        await this.publishAuctionReceipt(receipt, 'AuctionEnded', {artworkId: auction.artworkId});
+        if (issuer) {
+            const event = await this.waitForEvent(receipt, 'AuctionClosed', core);
+            if (event?.args?.auctionId !== auctionId || event.args.winner.toLowerCase() !== auction.highestBidder.toLowerCase() ||
+                (event.args.deadline === 0n) !== this.isZeroAddress(auction.highestBidder)) {
+                throw new Error('The receipt did not confirm the reviewed auction close.');
+            }
+        } else await this.publishAuctionReceipt(receipt, 'AuctionEnded', {artworkId: auction.artworkId});
         return receipt?.hash || tx.hash;
     }
 
@@ -794,10 +828,21 @@ class ArtSoulContracts {
         if (this.ordinaryIssuer && Number(await core.dueAuctionAction(auctionId)) !== 0) throw new Error('This auction payment window has ended.');
         await this.assertExpectedWallet(options);
         this.checkAuctionIssuer(options, auction, core, true);
+        await this.recheckReviewedAuction(options, core);
+        const issuer = this.ordinaryIssuer, nft = this.nftContract;
         const tx = await core.settleAuction(auctionId, { value: remainingPayment });
         console.log('Completing V4.1 settlement...', tx.hash);
+        await this.notifyAuctionSubmitted(options, tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
-        await this.publishAuctionReceipt(receipt, 'SettlementCompleted', {artworkId: auction.artworkId});
+        if (issuer) {
+            const [sale, mint] = await Promise.all([this.waitForEvent(receipt, 'AuctionSettled', core),
+                this.waitForEvent(receipt, 'SettledArtworkIssued', nft)]);
+            if (sale?.args?.auctionId !== auctionId || sale.args.artworkId !== auction.artworkId || sale.args.price !== auction.highestBid ||
+                sale.args.tokenId === 0n || mint?.args?.auctionId !== auctionId || mint.args.artworkId !== sale.args.artworkId ||
+                mint.args.tokenId !== sale.args.tokenId || mint.args.firstCollector.toLowerCase() !== options.expectedWallet.toLowerCase()) {
+                throw new Error('The receipt did not confirm the reviewed sale and NFT issuance.');
+            }
+        } else await this.publishAuctionReceipt(receipt, 'SettlementCompleted', {artworkId: auction.artworkId});
         return receipt.hash;
     }
 

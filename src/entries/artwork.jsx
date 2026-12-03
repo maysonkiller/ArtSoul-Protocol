@@ -4,6 +4,7 @@ import { prepareAvatar, readPreparedAvatar, decodeImage } from '../features/artw
 import { readAIValuation, formatAIPrice } from '../features/artwork/ai-valuation-values.js';
 import { parseUserEthAmount } from '../features/auction/eth-amount.js';
 import { formatAuctionOpeningTerms, inspectAuctionCreation } from '../features/auction/auction-creation.js';
+import { RegisteredAuction } from '../features/auction/registered-auction.jsx';
 import { ArtistSupport } from '../features/artwork/artist-support.jsx';
 import '../features/artwork/artwork-dialogs.css';
 import '../ui/components/artwork-player.js';
@@ -4239,6 +4240,10 @@ function OwnershipIdentity({ source, label, name, verified, designation, classNa
                             <aside className="artwork-page-right">
                                 {twoColumns && [contextPanel, ownershipPanel, !issuerView && auctionPanel]}
                                 {issuerView && <p className="artwork-page-note">Read-only contract record. <a href="/gallery">Explore the gallery</a>{shareIntent && <> / <a href={shareIntent} target="_blank" rel="noopener noreferrer">Share on X</a></>}</p>}
+                                {requestedIssuer && walletRenderState.settled && walletRenderState.address && <RegisteredAuction
+                                    key={[artworkId, requestedIssuer.core_address, requestedIssuer.nft_address, walletRenderState.address,
+                                        walletRenderState.chainId, artwork.transaction_hash].join('/')}
+                                    work={artwork} routeId={artworkId} routeIssuer={requestedIssuer} wallet={walletRenderState.address} />}
                                 {guidancePanel}
                                 {detailsPanel}
                                 {!issuerView && legacyPanel}

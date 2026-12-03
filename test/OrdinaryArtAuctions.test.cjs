@@ -352,6 +352,52 @@ describe('Native primary auctions in an immutable ordinary artwork pair', functi
 
 describe('Browser wallet actions on the selected ordinary issuer', function () {
     this.timeout(90000);
+    it('opens and bids from the selected registration and refuses mismatched evidence or superseded terms', async function () {
+        const { createOrdinaryBrowser } = require('./helpers/ordinary-browser.cjs');
+        const { inspectRegisteredAuction, reviewRegisteredTerms, submitRegisteredAuction } = await import('../src/features/auction/registered-auction.js');
+        const f = await createOrdinaryBrowser();
+        const [artist, alice, bob] = f.accounts;
+        try {
+            const receipt = await mine(f.core.connect(artist).registerArtwork('ipfs://open-registration'));
+            const routeIssuer = f.adapter.getConfiguredOrdinaryIssuer();
+            const work = {...routeIssuer, source: 'ordinary_artwork_receipts', chain_id: 84532, id: 'v41:84532:1',
+                artwork_id: '1', creator: artist.address, block_number: receipt.blockNumber,
+                transaction_hash: receipt.hash, registration_log_index: receipt.logs[0].index};
+            const context = signer => ({work, routeIssuer, routeId: work.id, wallet: signer.address,
+                contracts: f.adapter, provider: f.window.ethereum});
+            const creator = context(artist);
+            await assert.rejects(inspectRegisteredAuction({...creator, routeId: 'v41:84532:2'}), /issuing contracts/);
+            await assert.rejects(inspectRegisteredAuction({...creator, routeIssuer: {...routeIssuer, nft_address: bob.address}}), /issuing contracts/);
+            await assert.rejects(inspectRegisteredAuction({...creator, work:{...work, registration_log_index: 80}}), /registration/);
+            await assert.rejects(inspectRegisteredAuction({...creator, work:{...work, minted:true}}), /issuing contracts/);
+            await assert.rejects(inspectRegisteredAuction({...creator, wallet: bob.address}), /wallet changed/);
+            const open = await inspectRegisteredAuction(creator);
+            const terms = await reviewRegisteredTerms(f.adapter, open, '0.13', 36);
+            assert.equal(terms.deposit, '0');
+            await assert.rejects(reviewRegisteredTerms(f.adapter, open, '0.13', 12), /duration/);
+            await assert.rejects(submitRegisteredAuction(creator, open, terms, () => false), /registration/);
+            await submitRegisteredAuction(creator, open, terms, () => true);
+            const auction = await f.core.auctions(1);
+            assert.equal(auction.startPrice, eth('0.13'));
+            await assert.rejects(submitRegisteredAuction(creator, open, terms, () => true), /creator|changed/);
+            assert.equal(await f.core.auctionCount(), 1n);
+            await f.selectWallet(alice.address);
+            const buyer = context(alice);
+            const bid = await inspectRegisteredAuction(buyer);
+            assert.equal(bid.state.action, 'bid');
+            const first = await reviewRegisteredTerms(f.adapter, bid, '0.14', null);
+            assert.equal(first.deposit, '0.014');
+            await assert.rejects(reviewRegisteredTerms(f.adapter, bid, '0.129', null), /minimum/);
+            await mine(f.core.connect(bob).placeBid(1, eth('0.13'), {value: eth('0.013')}));
+            await assert.rejects(submitRegisteredAuction(buyer, bid, first, () => true), /terms changed/);
+            assert.equal((await f.core.auctions(1)).highestBidder, bob.address);
+            const fresh = await inspectRegisteredAuction(buyer);
+            const higher = await reviewRegisteredTerms(f.adapter, fresh, '0.15', null);
+            await submitRegisteredAuction(buyer, fresh, higher, () => true);
+            assert.equal((await f.core.auctions(1)).highestBidder, alice.address);
+            await assert.rejects(submitRegisteredAuction(buyer, fresh, higher, () => true), /highest bidder/);
+        } finally { f.close(); }
+    });
     it('binds bids, close and exact winner payment to the reviewed artwork and contracts', async function () {
         const { createOrdinaryBrowser } = require('./helpers/ordinary-browser.cjs');
         const f = await createOrdinaryBrowser();

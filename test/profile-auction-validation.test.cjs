@@ -18,6 +18,8 @@ test('the real auction adapter guards the chain and waits for the receipt before
   const calls = [];
   const adapter = {
     assertExpectedWallet: async () => {},
+    recheckReviewedAuction: adapterWindow.ArtSoulContracts.recheckReviewedAuction,
+    notifyAuctionSubmitted: adapterWindow.ArtSoulContracts.notifyAuctionSubmitted,
     waitForConfirmedTransaction: adapterWindow.ArtSoulContracts.waitForConfirmedTransaction,
     publishAuctionReceipt: async () => {},
     ensureBaseSepoliaWrite: async () => { calls.push('guard'); },

@@ -111,6 +111,8 @@ Use test content only. Do not upload sensitive, private, or copyrighted material
 
 ## Create Auction
 
+For a work in **Base Sepolia registrations**, open its gallery link with the creator wallet connected. When the site's wallet uses that work's issuing contracts, **Check auction** verifies its registration and current state. Choose the starting price and duration, select **Review terms**, then **Review in wallet**. Opening costs test gas. The registered work stays unminted until settlement.
+
 1. Use an artwork you created.
 2. Choose an allowed duration:
    - 24h
@@ -129,6 +131,8 @@ Expected result:
 ## Bid
 
 Use a wallet that is not the artwork creator.
+
+On the issuing pair's artwork page, choose **Check auction**. Enter your bid and review the minimum, closing time and deposit before opening the wallet request. If another bid changes those terms, check again. After bidding ends, any connected participant can close the auction. The winner can then choose **Check auction** to review and pay the remaining amount. The confirmation links to the transaction that minted the NFT.
 
 1. Open an active auction.
 2. Confirm you are not the creator.

@@ -1,5 +1,6 @@
 // Exercise the compiled public gallery and its actual receipt routes. Only the
-// legacy feed and the backing REST read are fixture data. Never opens a wallet.
+// legacy feed and the backing REST read are fixture data. --auction connects
+// the compiled controls to a fresh in-process EVM, never a real wallet.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -19,6 +20,15 @@ async function main() {
     ...issuer, artwork_id: id, creator: reg.creator, block_number: reg.blockNumber, log_index: reg.logIndex, transaction_hash: reg.transactionHash,
     auction_id: null, token_id: null, price_wei: null, first_collector: null, sale_hash: null, sale_block: null, sale_log: null, mint_log: null, mint_time: null
   }));
+  let local;
+  if (process.argv.includes('--auction')) {
+    process.env.HARDHAT_CONFIG = path.resolve('hardhat.local.config.cjs');
+    local = await require('../../test/helpers/ordinary-browser.cjs').createOrdinaryBrowser();
+    const tx = await local.core.connect(local.accounts[0]).registerArtwork('ipfs://gallery-browser-check');
+    const receipt = await tx.wait();
+    Object.assign(rows.at(-1), {creator: local.accounts[0].address.toLowerCase(), block_number: receipt.blockNumber,
+      transaction_hash: receipt.hash, log_index: receipt.logs[0].index});
+  }
   global.fetch = async input => {
     const url = new URL(input);
     assert.equal(url.origin + url.pathname, 'https://receipt-rows.test/rest/v1/ordinary_artwork_receipts');
@@ -49,6 +59,7 @@ async function main() {
             const handler = pathname.endsWith('/artworks') ? artworks : provenance;
             const res = { setHeader() {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
             await handler({ method:'GET', query }, res);
+            if (res.code >= 400) console.error(pathname, res.code, res.body?.error || res.body?.code);
             return route.fulfill({ status: res.code, json: res.body });
           }
           return route.fulfill({ json: {} });
@@ -80,9 +91,58 @@ async function main() {
       await page.getByText('Read-only contract record.', { exact:false }).waitFor();
       assert.equal(page.url(), origin + expected);
       assert.equal(await page.getByRole('button', { name:/place bid|buy now/i }).count(), 0);
+      if (local) {
+        const opening = width > 500, account = local.accounts[opening ? 0 : 1].address;
+        await local.selectWallet(account);
+        await page.exposeFunction('requestLocalEvm', request => local.window.ethereum.request(request));
+        await page.waitForFunction(() => window.ArtSoulContracts?.getConfiguredOrdinaryIssuer?.());
+        const connect = () => page.evaluate(address => {
+          window.web3Modal = {getWalletProvider: () => ({request: request => window.requestLocalEvm(request)})};
+          window.ensureArtSoulWriteNetwork = async () => true;
+          window.requestArtSoulWalletProvider = (provider, request) => provider.request(request);
+          window.getCurrentChainId = () => 84532;
+          window.currentWalletAddress = address;
+          window.artsoulWalletStateSettled = true;
+          window.artsoulSettledWalletState = {isConnected: true, address, chainId: 84532};
+          window.dispatchEvent(new CustomEvent('artsoul:wallet-state-changed', {detail: window.artsoulSettledWalletState}));
+        }, account);
+        await connect();
+        const panel = page.getByRole('region', {name:'Base Sepolia auction'});
+        await panel.getByRole('button', {name:'Check auction'}).click();
+        await panel.getByLabel(opening ? 'Starting price (test ETH)' : 'Your bid (test ETH)').fill('0.13');
+        await panel.getByRole('button', {name:'Review terms'}).click();
+        if (!opening) await panel.getByText('Deposit due now: 0.013 test ETH', {exact:false}).waitFor();
+        await panel.getByRole('button', {name:'Review in wallet'}).click();
+        await panel.getByText(opening ? 'Auction opened.' : 'Bid confirmed.', {exact:false}).waitFor();
+        assert.equal(await local.core.auctionCount(), 1n);
+        if (!opening) {
+          const auction = await local.core.auctions(1);
+          assert.equal(auction.highestBidder, account);
+          const afterBidding = Number(auction.end) + 1;
+          await local.evm.request({method:'evm_setNextBlockTimestamp', params:[afterBidding]});
+          await local.evm.request({method:'evm_mine', params:[]});
+          await page.clock.setFixedTime(new Date(afterBidding * 1000));
+          await page.reload({waitUntil:'domcontentloaded'});
+          await page.getByText('Read-only contract record.', {exact:false}).waitFor();
+          await connect();
+          for (const [terms, success] of [['Closing opens the payment window', 'Auction closed.'],
+            ['Amount due now: 0.117 test ETH', 'Payment confirmed and NFT minted.']]) {
+            await panel.getByRole('button', {name:'Check auction'}).click();
+            await panel.getByText(terms, {exact:false}).first().waitFor().catch(async error => {
+              console.error((await page.locator('#app').innerText()).slice(-1800));
+              throw error;
+            });
+            await panel.getByRole('button', {name:'Review terms'}).click();
+            await panel.getByRole('button', {name:'Review in wallet'}).click();
+            await panel.getByText(success, {exact:false}).waitFor();
+          }
+          assert.equal(await local.nft.ownerOf(1), account);
+          console.log('The collector bid, closed, paid the exact remainder and received NFT #1 in the local EVM.');
+        }
+      }
       await page.close();
-      console.log(`Passed ${width}px gallery pagination, distinct issuer navigation and read-only detail.`);
+      console.log(`Passed ${width}px gallery pagination, issuer navigation and guest read-only detail.`);
     }
-  } finally { await browser.close(); }
+  } finally { await browser.close(); local?.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

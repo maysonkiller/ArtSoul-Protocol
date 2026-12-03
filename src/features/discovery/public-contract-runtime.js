@@ -1,6 +1,6 @@
 // This fixed URL is also used by the unbundled artwork and profile pages.
 // Leave the import to the browser so the homepage build cannot preload ethers.
-const contractModule = '/contracts-integration.js?v=25';
+const contractModule = '/contracts-integration.js?v=26';
 
 export function installPublicContractRuntime(loadPageServices) {
     let loading;
