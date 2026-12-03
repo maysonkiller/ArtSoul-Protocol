@@ -47,4 +47,22 @@ pm2 restart scripts/ordinary-indexer/ecosystem.config.cjs --only artsoul-ordinar
 pm2 stop scripts/ordinary-indexer/ecosystem.config.cjs
 ```
 
-Stopping both processes preserves all committed evidence. A subsequent start resumes both original cursors. Persist the intended PM2 startup list only after checking that its other services are in their expected state. Publishing status on the website requires the public adapter to read the accepted issuer and both real checkpoints. A one-off preview or an “online” PM2 label alone does not establish public readiness. [Website and contract checks](OPEN_TESTNET_CAPABILITIES.md)
+Stopping both processes preserves all committed evidence. A subsequent start resumes both original cursors. Persist the intended PM2 startup list only after checking that its other services are in their expected state.
+
+## Publish the worker observation to the test website
+
+The host and the preview's server-side Supabase reader must use the same test database. Install the [worker status migration](../../sql/migrations/20261203000100_ordinary_worker_status.sql) there after the ordinary indexer migrations above. The dedicated host login needs SELECT, INSERT and UPDATE on the single private observation table, with access to its row under RLS. The API service role can only SELECT the projected view. Keep the PostgreSQL credential on the worker.
+
+Run the following once from the deployed release as the account that owns both PM2 processes. A ready sample records the older of their two actual observation times. An unsuccessful check records unavailability whenever the database is reachable. The previous good result expires after 120 seconds even if the host becomes unreachable.
+
+```sh
+node scripts/ordinary-indexer/check.cjs --publish-ready
+```
+
+Schedule that command once a minute through the host's scheduler, with the same working directory, PATH, user and PM2_HOME as the one-off check. On a host using cron, set those values in the service user's crontab. Replace `/absolute/release` with the directory from `pwd -P` in the reviewed release. Use `flock` to skip an overlapping check.
+
+```cron
+* * * * * cd /absolute/release && flock -n "$HOME/.artsoul-ordinary-status.lock" node scripts/ordinary-indexer/check.cjs --publish-ready
+```
+
+Set `ARTSOUL_ORDINARY_STATUS_ENABLED=true` on the **test website server** and deploy that build. An unauthenticated GET to `/api/public/indexer-status?chain_id=84532&core_address=0xc4b756b6e3714e4bab6e7dd4965400f390403cd2` returns the finalized block, hash, both covered heights and the latest retained Core log. Each successful response requires two matching live observations, the latest registration and NFT ranges in the same SQL snapshot, and a fresh sample. A moved cursor, incomplete coverage or aged sample yields HTTP 503. During catch-up or a restart this is expected. Errors include no database credentials, host process details or event payloads. Removing the schedule and disabling the website flag stops publication while preserving checkpoint history. [Website and contract checks](OPEN_TESTNET_CAPABILITIES.md)

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { syncOrdinaryHistory } from '../../scripts/sync-ordinary-history.mjs';
 import { readReviewedOrdinaryPair } from '../../scripts/read-reviewed-ordinary-pair.mjs';
 import { sequencedRead } from '../../scripts/serve-rehearsal-review.mjs';
+import workerStatus from '../../scripts/ordinary-indexer/check.cjs';
 
 export async function checkOrdinaryPublicReceipts(pool) {
   assert.equal(pool.options.host, '127.0.0.1');
@@ -12,6 +13,7 @@ export async function checkOrdinaryPublicReceipts(pool) {
   const key = [record.chainId, record.coreAddress];
   await pool.query(await readFile('sql/migrations/phase18_artwork_moderation_visibility.sql', 'utf8'));
   await pool.query(await readFile('sql/migrations/20261202125829_ordinary_public_artwork_receipts.sql', 'utf8'));
+  await pool.query(await readFile('sql/migrations/20261203000100_ordinary_worker_status.sql', 'utf8'));
   const db = await pool.connect();
   const read = async () => {
     await db.query('SET LOCAL ROLE service_role');
@@ -46,11 +48,40 @@ export async function checkOrdinaryPublicReceipts(pool) {
     assert.equal(settled.first_collector, mint.firstCollector);
     assert.equal(settled.mint_log, mint.transferLogIndex);
     assert.ok(!Object.hasOwn(settled,'current_owner_address'));
+    const health = async () => {
+      await db.query('SET LOCAL ROLE service_role');
+      const { rows } = await db.query('SELECT * FROM public.ordinary_worker_checkpoint');
+      await db.query('RESET ROLE');
+      return rows;
+    };
+    const now = new Date(), slower = new Date(now.getTime() - 15000);
+    const observation = { observedAt: slower, throughBlock: record.blockNumber, blockHash: record.blockHash };
+    await workerStatus.storeObservation(db, now, observation);
+    assert.deepEqual(await health(), [], 'both real cursors must match the observation');
+    await db.query('INSERT INTO artsoul_private.ordinary_registration_ranges VALUES ($1,$2,$3,$4,$5,$6,$5,$7,1,1)',
+      [...key,reg.blockNumber,previous,record.blockNumber,registrationHash,record.blockHash]);
+    const [healthy] = await health();
+    assert.equal(healthy.through_block, String(record.blockNumber));
+    assert.equal(healthy.transaction_hash, record.transactionHash);
+    assert.equal(healthy.event_name, 'AuctionSettled');
+    await workerStatus.storeObservation(db, slower, null);
+    assert.equal((await health()).length, 1, 'a late older probe cannot supersede a newer result');
+    await workerStatus.storeObservation(db, now, { ...observation, observedAt: new Date(now.getTime() - 121000) });
+    assert.deepEqual(await health(), []);
+    await workerStatus.storeObservation(db, now, null);
+    assert.deepEqual(await health(), [], 'failed readiness revokes the prior result');
+    await workerStatus.storeObservation(db, now, observation);
+    await db.query('INSERT INTO artsoul_private.ordinary_registration_ranges VALUES ($1,$2,$3,$4,$5,$6,$5,$7,1,1)',
+      [...key,reg.blockNumber,previous,record.blockNumber + 1,record.blockHash,registrationHash]);
+    assert.deepEqual(await health(), [], 'an advancing cursor invalidates the previously healthy sample');
     await db.query('INSERT INTO public.artwork_moderation_visibility(chain_id,artwork_id,hidden) VALUES ($1,$2,true)', [record.chainId,reg.artworkId]);
     assert.deepEqual(await read(), []);
     await db.query('UPDATE public.artwork_moderation_visibility SET hidden=false WHERE chain_id=$1 AND artwork_id=$2', [record.chainId,reg.artworkId]);
     assert.equal((await read()).length, 1);
     for (const role of ['anon','authenticated','service_role']) {
+      const { rows: [healthPriv] } = await db.query(`SELECT has_table_privilege($1,'public.ordinary_worker_checkpoint','SELECT') AS permitted,
+        has_table_privilege($1,'artsoul_private.ordinary_worker_status','SELECT,INSERT,UPDATE,DELETE') AS raw`, [role]);
+      assert.deepEqual(healthPriv, { permitted: role === 'service_role', raw: false });
       const { rows: [priv] } = await db.query(`SELECT has_table_privilege($1,'public.ordinary_artwork_receipts','SELECT') AS permitted,
         has_table_privilege($1,'public.ordinary_artwork_receipts','INSERT,UPDATE,DELETE') AS writes,
         has_table_privilege($1,'artsoul_private.ordinary_registrations','SELECT') AS raw`, [role]);

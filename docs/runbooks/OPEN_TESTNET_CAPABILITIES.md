@@ -33,7 +33,7 @@ At 13:00 UTC, the apex domain resolved in Vercel to the ready production deploym
 
 A read-only inspection on the indexer host found checkout `5529973e41b29ca6ed62662c2e8fae17242bda2f` on `main`. PM2 listed the existing `artsoul-base-sepolia` process online for 17 days, with zero restarts over its current run, and `artsoul-eth-sepolia` stopped. No additional issuer worker was listed in PM2. The website and the worker are deployed separately.
 
-The [ordinary testnet workers](ORDINARY_TESTNET_WORKERS.md) can rehearse registrations and NFT history in an isolated private store. The readiness check compares both stored cursors to finalized Base Sepolia blocks and requires a fresh observation from each running process.
+The [ordinary testnet workers](ORDINARY_TESTNET_WORKERS.md) can rehearse registrations and NFT history in an isolated private store. The optional public status bridge compares both worker observations with both current private cursors. The release check requires the matching Base Sepolia finalized watermark and a retained Core event. Publishing live status requires the migration in the selected store, the host's scheduled PM2 check and the preview's server-side flag.
 
 | Base Sepolia use | Core | NFT |
 | --- | --- | --- |

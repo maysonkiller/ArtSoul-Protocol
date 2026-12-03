@@ -121,6 +121,38 @@ const recordedEvent = {
   transaction_hash: '0x' + '12'.repeat(32), event_name: 'ArtworkRegistered'
 };
 
+test('ordinary status opts in for the reviewed pair, redacts the private record and rejects stale or incomplete coverage', async t => {
+  const { receiptIssuer: issuer } = await import('../src/api/ordinary-artwork-receipts.js');
+  const previous = process.env.ARTSOUL_ORDINARY_STATUS_ENABLED;
+  t.after(() => { if (previous === undefined) delete process.env.ARTSOUL_ORDINARY_STATUS_ENABLED; else process.env.ARTSOUL_ORDINARY_STATUS_ENABLED = previous; });
+  const params = { chain_id: '84532', core_address: issuer.core };
+  const good = { chain_id: 84532, core_address: issuer.core, nft_address: issuer.nft, observed_at: new Date().toISOString(),
+    through_block: '99', through_hash: '0x' + '12'.repeat(32), registration_through_block: '99', nft_through_block: '99',
+    event_name: 'ArtworkRegistered', block_number: '96', log_index: 0, transaction_hash: '0x' + '31'.repeat(32), private_field: 'hidden' };
+  let rows = [good];
+  const request = scopedRequest(t, ({ table, params: filters }) => {
+    if (table === 'indexer_state') return [];
+    assert.equal(table, 'ordinary_worker_checkpoint');
+    assert.equal(filters.get('nft_address'), 'eq.' + issuer.nft);
+    return rows;
+  });
+  delete process.env.ARTSOUL_ORDINARY_STATUS_ENABLED;
+  assert.equal((await request(params)).code, 404);
+  process.env.ARTSOUL_ORDINARY_STATUS_ENABLED = 'true';
+  const result = await request(params);
+  assert.equal(result.code, 200);
+  assert.ok(!JSON.stringify(result.body).includes('hidden'));
+  assert.equal(result.body.indexer.finality, 'finalized');
+  assert.equal(result.body.indexer.nft_through_block, 99);
+  assert.equal(result.body.latest_core_event.transaction_hash, good.transaction_hash);
+  for (const change of [{ core_address: OTHER }, { nft_address: OTHER }, { registration_through_block: '98' }, { through_hash: null },
+    { block_number: '100' }, { observed_at: new Date(Date.now() - 130000).toISOString() }, { observed_at: new Date(Date.now() + 60000).toISOString() }]) {
+    rows = [{ ...good, ...change }];
+    assert.equal((await request(params)).code, 503);
+  }
+  for (rows of [[], [good,good]]) assert.equal((await request(params)).code, 503);
+});
+
 test('issuer status reads only the selected Core heartbeat and its confirmed, source-tagged logs', async t => {
   let events = [recordedEvent];
   const request = scopedRequest(t, ({ table }) => table === 'indexer_state'

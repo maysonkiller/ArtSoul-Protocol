@@ -64,3 +64,18 @@ test('read-only RPC workers respect throttling and distinguish permanent provide
     response = Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'block range too wide' } });
     await assert.rejects(rpc('eth_getLogs', []), err => !err.retryable);
 });
+
+test('public readiness uses the older live observation and the same finalized hash for both streams', () => {
+    const now = Date.now(), observed = new Date(now - 30000).toISOString();
+    const registration = { status: 'caught-up', ready: true, stream: 'registrations', chainId: 84532,
+        coreAddress: '0xc4b756b6e3714e4bab6e7dd4965400f390403cd2', blockHash: '0x' + '1'.repeat(64),
+        throughBlock: 65, finalized: 65, blocksBehind: 0, workerObservedAt: observed };
+    const nfts = { ...registration, stream: 'nft-history', workerObservedAt: new Date(now).toISOString() };
+    assert.deepEqual(check.commonCheckpoint([registration, nfts], now), { observedAt: observed, throughBlock: 65, blockHash: nfts.blockHash });
+    for (const change of [{ ready: false }, { status: 'behind' }, { blocksBehind: 1 }, { chainId: 8453 }, { coreAddress: 'other' },
+        { finalized: 66 }, { blockHash: '0x' + '2'.repeat(64) }, { workerObservedAt: new Date(now + 1000).toISOString() },
+        { throughBlock: 66, finalized: 66 }, { stream: 'registrations' }, { workerObservedAt: new Date(now - 121000).toISOString() }]) {
+        assert.equal(check.commonCheckpoint([registration, { ...nfts, ...change }], now), null);
+    }
+    assert.equal(check.commonCheckpoint([nfts], now), null);
+});

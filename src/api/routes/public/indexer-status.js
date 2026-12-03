@@ -1,5 +1,6 @@
 import { allowMethods, normalizeWallet, sendError, supabaseRest } from '../../backend.js';
 import { parseHealthCount } from '../../../indexer/health-policy.js';
+import { receiptIssuer } from '../../ordinary-artwork-receipts.js';
 
 const PUBLIC_CHAIN_IDS = [84532, 11155111];
 const CHAIN_FILTER = `in.(${PUBLIC_CHAIN_IDS.join(',')})`;
@@ -162,6 +163,38 @@ function buildChainStatus(stateRows, tableRows, nowMs = Date.now()) {
 
 export { LIVENESS, describeLiveness, buildChainStatus };
 
+async function ordinaryStatus(chainId, core, options, res) {
+  const columns = 'chain_id,core_address,nft_address,observed_at,through_block,through_hash,registration_through_block,nft_through_block,block_number,log_index,transaction_hash,event_name';
+  const rows = await supabaseRest('ordinary_worker_checkpoint?' + new URLSearchParams({
+    select: columns, chain_id: 'eq.' + chainId, core_address: 'eq.' + core, nft_address: 'eq.' + receiptIssuer.nft, limit: 2
+  }), options);
+  const unavailable = () => res.status(503).json({ error: 'ISSUER_STATUS_UNAVAILABLE' });
+  if (!Array.isArray(rows) || rows.length !== 1) return unavailable();
+  const [row] = rows;
+  const block = parseHealthCount(row?.through_block);
+  const age = Date.now() - Date.parse(row?.observed_at);
+  const hash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/.test(value) && !/^0x0+$/.test(value);
+  if (!row || row.chain_id !== chainId || row.core_address !== core || row.nft_address !== receiptIssuer.nft ||
+      !Number.isFinite(block) || block === 0 || !hash(row.through_hash) ||
+      parseHealthCount(row.registration_through_block) !== block || parseHealthCount(row.nft_through_block) !== block ||
+      !Number.isFinite(age) || age < 0 || age > LIVENESS.HEALTHY_MAX_SECONDS * 1000) return unavailable();
+  const eventBlock = parseHealthCount(row.block_number);
+  const eventLog = parseHealthCount(row.log_index);
+  let event = null;
+  if (![row.event_name, row.block_number, row.log_index, row.transaction_hash].every(field => field === null)) {
+    if (!['ArtworkRegistered', 'AuctionSettled', 'ResalePurchased'].includes(row.event_name) || !hash(row.transaction_hash) ||
+        !Number.isFinite(eventBlock) || eventBlock > block || !Number.isFinite(eventLog)) return unavailable();
+    event = { contract_address: core, event_name: row.event_name, transaction_hash: row.transaction_hash, block_number: eventBlock, log_index: eventLog };
+  }
+  return res.status(200).json({ success: true, source: 'issuer_indexer_status',
+    scope: { chain_id: chainId, core_address: core, nft_address: row.nft_address },
+    indexer: { chain_id: chainId, contract_address: core, status: 'running', liveness: 'healthy',
+      finality: 'finalized', finalized_block_hash: row.through_hash, registration_through_block: block, nft_through_block: block,
+      last_indexed_at: row.observed_at, last_indexed_block: block, last_confirmed_block: block,
+      seconds_since_last_indexed: Math.floor(age / 1000), healthy_within_seconds: LIVENESS.HEALTHY_MAX_SECONDS, response_max_age_seconds: 0 },
+    latest_core_event: event });
+}
+
 async function issuerStatus(params, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   const chainId = PUBLIC_CHAIN_IDS.find(id => String(id) === params.chain_id);
@@ -172,6 +205,9 @@ async function issuerStatus(params, res) {
   const unavailable = () => res.status(503).json({ error: 'ISSUER_STATUS_UNAVAILABLE' });
   const options = { signal: AbortSignal.timeout(5000) };
   try {
+    if (chainId === receiptIssuer.chain && core === receiptIssuer.core && process.env.ARTSOUL_ORDINARY_STATUS_ENABLED === 'true') {
+      return await ordinaryStatus(chainId, core, options, res);
+    }
     // The deployed checkpoint table allows a single Core per chain. A new
     // issuer must never inherit the previous Core's heartbeat or cursor.
     const states = await supabaseRest(`indexer_state?select=${STATE_COLUMNS}&chain_id=eq.${chainId}&limit=2`, options);

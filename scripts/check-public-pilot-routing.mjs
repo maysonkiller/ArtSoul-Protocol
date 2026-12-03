@@ -24,16 +24,19 @@ function checkBrowserConfig(served, reviewedSource) {
 function checkIndexer(data, now) {
     const state = data.indexer;
     assert.ok(data.success === true && data.source === 'issuer_indexer_status' &&
-        data.scope?.chain_id === record.chainId && sameAddress(data.scope.core_address, record.coreAddress) &&
+        matchesPair(data.scope) &&
         state?.chain_id === record.chainId && sameAddress(state.contract_address, record.coreAddress),
         'The response does not identify an indexer for the reviewed Core');
     const age = now - Date.parse(state.last_indexed_at);
-    assert.ok(state.status === 'running' && state.liveness === 'healthy' && age >= -30_000 && age <= 120_000 &&
-        state.confirmation_depth === 3 && Number.isSafeInteger(state.last_confirmed_block) &&
+    assert.ok(state.status === 'running' && state.liveness === 'healthy' && age >= 0 && age <= 120_000 &&
+        state.finality === 'finalized' && /^0x[0-9a-f]{64}$/.test(state.finalized_block_hash) && !/^0x0+$/.test(state.finalized_block_hash) &&
+        state.nft_through_block === state.last_confirmed_block && state.registration_through_block === state.last_confirmed_block &&
+        Number.isSafeInteger(state.last_confirmed_block) &&
         state.last_confirmed_block >= record.blockNumber && Number.isSafeInteger(state.last_indexed_block) &&
-        state.last_indexed_block >= state.last_confirmed_block, 'The issuer checkpoint is stale or incomplete');
+        state.last_indexed_block === state.last_confirmed_block, 'The issuer checkpoint is stale or incomplete');
     const event = data.latest_core_event;
-    assert.ok(sameAddress(event?.contract_address, record.coreAddress) && Number.isSafeInteger(event.block_number) &&
+    assert.ok(sameAddress(event?.contract_address, record.coreAddress) && /^0x[0-9a-f]{64}$/.test(event.transaction_hash) &&
+        !/^0x0+$/.test(event.transaction_hash) && Number.isSafeInteger(event.log_index) && event.log_index >= 0 && Number.isSafeInteger(event.block_number) &&
         event.block_number >= record.blockNumber && event.block_number <= state.last_confirmed_block,
         'No confirmed Core event covers the reviewed sale');
 }

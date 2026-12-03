@@ -17,9 +17,10 @@ function responses() {
         '/api/public/indexer-status': {
             success: true, source: 'issuer_indexer_status', scope,
             indexer: { chain_id: chainId, contract_address: coreAddress, status: 'running', liveness: 'healthy',
-                last_indexed_at: new Date(now).toISOString(), confirmation_depth: 3,
+                last_indexed_at: new Date(now).toISOString(), finality: 'finalized', finalized_block_hash: record.blockHash,
+                nft_through_block: record.blockNumber, registration_through_block: record.blockNumber,
                 last_confirmed_block: record.blockNumber, last_indexed_block: record.blockNumber },
-            latest_core_event: { contract_address: coreAddress, block_number: record.blockNumber }
+            latest_core_event: { contract_address: coreAddress, block_number: record.blockNumber, transaction_hash: record.transactionHash, log_index: record.settlementLogIndex }
         },
         '/api/public/artworks': { success: true, data: [{ ...scope, id: `v41:${chainId}:${registration.artworkId}`, artwork_id: registration.artworkId,
             creator: registration.creator, transaction_hash: registration.transactionHash, block_number: registration.blockNumber,
@@ -87,6 +88,15 @@ test('a stale cursor, a missing card or a disabled configuration cannot pass on 
     const report = await check(fixtures);
     assert.equal(report.matched, false);
     assert.deepEqual(report.results.filter(result => result.passed).map(result => result.surface), ['provenance']);
+});
+
+test('a depth-only checkpoint or a single current worker cannot pass ordinary readiness', async () => {
+    for (const patch of [{ finality: undefined, confirmation_depth: 3 }, { nft_through_block: record.blockNumber - 1 },
+        { finalized_block_hash: '0x' + '0'.repeat(64) }]) {
+        const fixtures = responses();
+        Object.assign(fixtures['/api/public/indexer-status'].indexer, patch);
+        assert.equal((await check(fixtures)).results.find(result => result.surface === 'indexer').passed, false);
+    }
 });
 
 function discoveryFixtures() {
