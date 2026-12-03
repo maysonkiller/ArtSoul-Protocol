@@ -33,7 +33,7 @@ On December 3 the founder removed paid and tradable mint places from the product
 
 On December 2, the Base and PublicNode RPCs agreed on the candidate's state at [finalized block 66,469,006](https://sepolia.basescan.org/block/66469006), hash `0xb84b1096f7974aa6d401f30500627cf47cc72b9c2196ca5e0869628b9ecfc332`. It held two registered works, two auctions and one minted NFT. Token 1's transfer counter was zero. Keep these rehearsal counts separate from visitor demand or paid resale evidence.
 
-The two supported auction formats have local tests covering phase locks, bidding, collection pricing and minting. Public fulfillment requires separate Base Sepolia receipts and website observations.
+Both collection formats have local tests for phase locks, bidding, pricing and minting. In a disposable Base Sepolia simulation the free-list flow reached mint with a zero NFT price on desktop and a 0.001 test ETH NFT price at an iPhone 14 Pro Max viewport. The checks included a nonmember, a restored individual proof and a consumed wallet allowance. These outcomes still need hosted wallet receipts.
 
 ## Hosting and contract routing
 
@@ -42,6 +42,8 @@ On December 3, Vercel built commit `3791d011` from Git for the release branch. T
 At 13:00 UTC, the apex domain resolved in Vercel to the ready production deployment `dpl_4NCN8RjfEqxmf4XBfyZ6GjrMyJdn`, commit `0b2d55d530ac7a730ecd069bbda41946862af7a6`, in `dub1` (Dublin). The unscoped public indexer reported Base Sepolia healthy and Ethereum Sepolia stopped by design. The issuer-specific response did not identify a live worker for the new Core. A healthy response for the existing chain cannot establish that the replacement pair is being indexed.
 
 A read-only inspection on the indexer host found checkout `5529973e41b29ca6ed62662c2e8fae17242bda2f` on `main`. PM2 listed the existing `artsoul-base-sepolia` process online for 17 days, with zero restarts over its current run, and `artsoul-eth-sepolia` stopped. No additional issuer worker was listed in PM2. The website and the worker are deployed separately.
+
+On December 3 the hosted private registration store retained work 1 and its two checked blocks. A separate read matched the signed metadata bytes, the existing sale and the next registration block, 63,521,082. This bounded import provides historical data for the gallery. Fresh works still depend on continuous intake.
 
 The [ordinary testnet workers](ORDINARY_TESTNET_WORKERS.md) can rehearse registrations and NFT history in an isolated private store. The optional public status bridge compares both worker observations with both current private cursors. The release check requires the matching Base Sepolia finalized watermark and a retained Core event. Publishing live status requires the migration in the selected store, the host's scheduled PM2 check and the preview's server-side flag.
 
