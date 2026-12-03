@@ -8,6 +8,7 @@ import {
 import { getModerationAccess, canReadStaffWallets, redactOtherStaffWallets } from '../../moderation-access.js';
 import { requireProtocolAdminEnabled } from '../../protocol-admin-config.js';
 import { catalogArtworkId } from '../../admin-artwork-catalog.js';
+import { receiptIssuer } from '../../ordinary-artwork-receipts.js';
 
 function protocolId(value) {
   const text = String(value || '').trim();
@@ -16,6 +17,18 @@ function protocolId(value) {
 
 function visibilityQuery(chainId, artworkId) {
   return `artwork_moderation_visibility?chain_id=eq.${chainId}&artwork_id=eq.${encodeURIComponent(artworkId)}&select=chain_id,artwork_id,hidden,hidden_reason,hidden_by,hidden_at,updated_at&limit=1`;
+}
+
+function ordinaryTarget(input, active) {
+  if (!active && input.core_address === undefined && input.nft_address === undefined) return null;
+  if (!active || Number(input.chain_id) !== receiptIssuer.chain ||
+      typeof input.core_address !== 'string' || input.core_address.toLowerCase() !== receiptIssuer.core ||
+      typeof input.nft_address !== 'string' || input.nft_address.toLowerCase() !== receiptIssuer.nft ||
+      process.env.ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA?.toLowerCase() !== receiptIssuer.core ||
+      process.env.ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA?.toLowerCase() !== receiptIssuer.nft) {
+    throw badRequest('Choose the artwork from the active issuer catalog.', 'INVALID_ARTWORK_ISSUER');
+  }
+  return receiptIssuer;
 }
 
 function badRequest(message, code) {
@@ -34,6 +47,7 @@ export default async function handler(req, res) {
     // Staff writes belong to the enabled Admin workspace only.
     if (req.method === 'POST') requireProtocolAdminEnabled();
     const access = await getModerationAccess(req, { strict: req.method === 'POST' });
+    const active = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
 
     if (req.method === 'GET' && !access.canModerate) {
       return res.status(200).json({ success: true, access, data: null });
@@ -41,7 +55,9 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET' && String(req.query?.view || '').toLowerCase() === 'hidden') {
       const rows = await supabaseRest(
-        'artwork_moderation_visibility?hidden=eq.true&select=chain_id,artwork_id,hidden,hidden_reason,hidden_by,hidden_at,updated_at&order=updated_at.desc&limit=200'
+        active
+          ? 'ordinary_catalog_visibility?hidden=eq.true&select=chain_id,core_address,nft_address,artwork_id::text,hidden,archive_hold,hidden_reason,hidden_by,hidden_at,updated_at&order=updated_at.desc&limit=200'
+          : 'artwork_moderation_visibility?hidden=eq.true&select=chain_id,artwork_id,hidden,hidden_reason,hidden_by,hidden_at,updated_at&order=updated_at.desc&limit=200'
       );
       const current = await getModerationAccess(req, {strict: true});
       return res.status(200).json({ success: true, access: current,
@@ -53,7 +69,13 @@ export default async function handler(req, res) {
       const artworkId = protocolId(req.query?.artwork_id);
       if (!artworkId) throw badRequest('Valid artwork_id is required', 'INVALID_ARTWORK_ID');
 
-      const rows = await supabaseRest(visibilityQuery(chainId, artworkId));
+      const issuer = ordinaryTarget(req.query || {}, active);
+      const rows = await supabaseRest(issuer
+        ? 'ordinary_catalog_visibility?chain_id=eq.' + chainId + '&core_address=eq.' + issuer.core +
+          '&nft_address=eq.' + issuer.nft + '&artwork_id=eq.' + artworkId +
+          '&select=chain_id,core_address,nft_address,artwork_id::text,hidden,archive_hold,hidden_reason,hidden_by,hidden_at,updated_at&limit=1'
+        : visibilityQuery(chainId, artworkId));
+      if (issuer && !rows?.length) throw Object.assign(new Error('Artwork not found.'), { code: 'ARTWORK_NOT_FOUND', statusCode: 404 });
       const current = await getModerationAccess(req, {strict: true});
       const visible = redactOtherStaffWallets(rows, 'hidden_by', current, await canReadStaffWallets(current));
       return res.status(200).json({
@@ -77,6 +99,7 @@ export default async function handler(req, res) {
     const hidden = body.hidden;
     const reason = String(body.reason || '').trim();
     const expected = body.expected_updated_at;
+    const issuer = ordinaryTarget(body, active);
 
     if (!artworkId) throw badRequest('Valid artwork_id is required', 'INVALID_ARTWORK_ID');
     if (chainId !== 84532) throw badRequest('Choose the active artwork network.', 'INVALID_CHAIN');
@@ -86,12 +109,13 @@ export default async function handler(req, res) {
       throw badRequest('Refresh the artwork before recording a visibility decision.', 'INVALID_VISIBILITY_VERSION');
     }
 
-    const rows = await supabaseRest('rpc/review_artwork_visibility', {
+    const rows = await supabaseRest(issuer ? 'rpc/review_ordinary_visibility' : 'rpc/review_artwork_visibility', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
       body: {
         p_chain_id: chainId,
         p_artwork_id: artworkId,
+        ...(issuer && { p_core_address: issuer.core, p_nft_address: issuer.nft }),
         p_hidden: hidden,
         p_reason: reason,
         p_actor_wallet: access.wallet,
@@ -116,6 +140,7 @@ export default async function handler(req, res) {
   } catch (error) {
     const detail = String(error?.details?.message || error?.message || '');
     const mapped = [
+      ['ARTWORK_ARCHIVE_REVIEW_REQUIRED','Resolve the existing moderation hold before restoring this artwork.',409],
       ['ARTWORK_ACTIVE_REPORTS','Resolve the active artwork reports before restoring visibility.',409],
       ['VISIBILITY_REVIEW_CONFLICT','This artwork changed. Refresh it before making a decision.',409],
       ['VISIBILITY_ALREADY_SET','This visibility decision is already recorded. Refresh the artwork.',409],

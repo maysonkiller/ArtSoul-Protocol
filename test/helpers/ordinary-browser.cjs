@@ -10,7 +10,9 @@ const {ethers} = require('ethers');
 // address exercises the production adapter's exact issuer allowlist.
 async function createOrdinaryBrowser() {
     const {rehearsalCore, rehearsalNft} = await import('../../scripts/rehearsal-review/deployment.mjs');
-    const localChain = {...hre.config.networks.hardhat, chainId:84532, forking:undefined};
+    // The browser checks the age of the latest block against its wall clock.
+    // A long-running suite may have loaded Hardhat's initial date minutes ago.
+    const localChain = {...hre.config.networks.hardhat, chainId:84532, forking:undefined, initialDate:new Date().toISOString()};
     const evm = await createProvider({...hre.config, networks:{hardhat:localChain}}, 'hardhat', hre.artifacts);
     const provider = new ethers.BrowserProvider(evm, undefined, {cacheTimeout:-1});
     const accounts = await provider.listAccounts();

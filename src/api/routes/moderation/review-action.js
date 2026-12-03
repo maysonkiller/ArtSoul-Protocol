@@ -65,6 +65,10 @@ export default async function handler(req, res) {
 
     if (!id) throw requestError('Valid report_id is required.', 'INVALID_REPORT_ID');
     if (!['artwork', 'donation_message', 'profile_content'].includes(targetType)) throw requestError('Choose a valid report target.', 'INVALID_REPORT_TARGET');
+    if (body.core_address !== undefined || body.nft_address !== undefined ||
+        (targetType !== 'profile_content' && process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true')) {
+      throw requestError('This decision belongs to the archived artwork review queue.', 'ARCHIVED_REVIEW_READ_ONLY', 409);
+    }
     if (!REVIEW_ACTIONS.has(action)) throw requestError('Choose a valid review action.', 'INVALID_REVIEW_ACTION');
     if (!reason || reason.length > 500) {
       throw requestError('A review reason is required and must not exceed 500 characters.', 'INVALID_REVIEW_REASON');

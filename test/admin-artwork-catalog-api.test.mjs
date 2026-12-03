@@ -33,6 +33,42 @@ function fixture(t,custom=()=>undefined){const calls=[]; t.mock.method(globalThi
   throw new Error(`Unexpected test request ${path}`);
 });return calls;}
 
+test('active catalog lists and moderates the exact issuer while the prototype remains separate', async t => {
+  const { receiptIssuer: issuer } = await import('../src/api/ordinary-artwork-receipts.js');
+  const previous = process.env;
+  process.env = {...previous, ARTSOUL_ACTIVE_ORDINARY_CATALOG:'true',
+    ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA:issuer.core, ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA:issuer.nft};
+  t.after(() => { process.env = previous; });
+  const target = {chain_id:84532, artwork_id:'1', core_address:issuer.core, nft_address:issuer.nft};
+  const calls = fixture(t,(path, options) => {
+    if (path.startsWith('ordinary_catalog_visibility?')) {
+      const filters = new URLSearchParams(path.split('?')[1]);
+      assert.equal(filters.get('core_address'),'eq.' + issuer.core);
+      assert.equal(filters.get('nft_address'),'eq.' + issuer.nft);
+      return json([{...target, hidden:false, archive_hold:false, visibility_updated_at:null,
+        metadata_uri_hex:Buffer.from('{"name":"Active work"}').toString('hex')}]);
+    }
+    if (path === 'rpc/review_ordinary_visibility') {
+      assert.deepEqual(JSON.parse(options.body), {p_chain_id:84532,p_artwork_id:'1',p_core_address:issuer.core,
+        p_nft_address:issuer.nft,p_hidden:true,p_reason:'Review the complaint',p_actor_wallet:STAFF,p_expected_updated_at:null});
+      return json([{...target, hidden:true}]);
+    }
+  });
+  const res = response();
+  await catalog(req({cookie:cookie()}),res);
+  assert.equal(res.statusCode,200);
+  assert.equal(res.body.data.artworks[0].title,'Active work');
+  assert.equal(res.body.data.artworks[0].core_address,issuer.core);
+  assert.equal(res.body.data.artworks[0].report_count,null);
+  for (const [body,expected] of [[target,200],[{...target,core_address:STAFF},400],[{chain_id:84532,artwork_id:'1'},400]]) {
+    const write = response();
+    await visibility(req({cookie:cookie(), method:'POST',body:{...body,hidden:true,expected_updated_at:null,reason:'Review the complaint'}}),write);
+    assert.equal(write.statusCode,expected);
+  }
+  assert.equal(calls.filter(call => call.path==='rpc/review_ordinary_visibility').length,1);
+  assert.equal(calls.some(call => call.path==='rpc/review_artwork_visibility' || call.path==='rpc/read_admin_artwork_catalog'),false);
+});
+
 test('identity applications bind both sessions and expose decisions only to verified review staff', async t => {
   const previous = process.env;
   process.env = {...previous,ARTSOUL_PROFILE_IDENTITY_REVIEWS_ENABLED:'true',ARTSOUL_PUBLIC_ORIGIN:'https://example.com',ARTSOUL_MODERATION_DUAL_WALLET_ENABLED:'true'};

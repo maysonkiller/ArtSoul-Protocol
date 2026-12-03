@@ -160,7 +160,7 @@ export default async function handler(req, res) {
 
     const artworkIds = [...new Set((reports || []).filter(row => Number(row.chain_id) === 84532)
       .map(row => String(row.artwork_id)))];
-    const artworks = artworkIds.length ? (await readAdminArtworkCatalog({ids:artworkIds})).artworks : [];
+    const artworks = artworkIds.length ? (await readAdminArtworkCatalog({ids:artworkIds, archive:true})).artworks : [];
 
     // Permissions can change while the queue is loading. Do not disclose staff
     // identities using the role/session that was valid only before those reads.

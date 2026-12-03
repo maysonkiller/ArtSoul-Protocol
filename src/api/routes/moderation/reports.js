@@ -71,6 +71,12 @@ export default async function handler(req, res) {
     if (!['artwork', 'donation_message', 'profile_content'].includes(targetType)) {
       throw requestError('Choose a valid report target.', 'INVALID_REPORT_TARGET');
     }
+    // Archived complaints address a different contract and may reuse this number.
+    // A qualified report must never fall back to those legacy write procedures.
+    if (body.core_address !== undefined || body.nft_address !== undefined ||
+        (targetType !== 'profile_content' && process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true')) {
+      throw requestError('Use the report contact on the issuer-qualified artwork page.', 'ISSUER_REPORT_CONTACT_REQUIRED', 409);
+    }
     if (targetType === 'profile_content' && !reportingConfig.profileEnabled) {
       throw requestError('Profile reporting is not enabled yet.', 'PROFILE_REPORTING_DISABLED', 503);
     }

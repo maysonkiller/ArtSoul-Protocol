@@ -85,6 +85,7 @@ export function AdminArtworkCatalog({ api, isSessionCurrent, onAccessError, onRe
         try {
             await api('artwork-visibility',{method:'POST',body:JSON.stringify({
                 chain_id:target.chain_id, artwork_id:target.artwork_id, hidden:!target.hidden,
+                ...(target.core_address && {core_address:target.core_address,nft_address:target.nft_address}),
                 expected_updated_at:target.visibility_updated_at, reason
             })});
             if (!isCurrent(token)) return;
@@ -120,15 +121,16 @@ export function AdminArtworkCatalog({ api, isSessionCurrent, onAccessError, onRe
                         <span className="admin-visibility" data-hidden={artwork.hidden}>{artwork.hidden ? 'Hidden' : 'Public'}</span>
                     </div>
                     <h3 title={artwork.title}>{artwork.title}</h3>
-                    <p>{artwork.report_count === 0 ? 'No artwork reports' : `${artwork.report_count} artwork ${artwork.report_count === 1 ? 'report' : 'reports'} (${artwork.pending_count} pending, ${artwork.actioned_count} active)`}</p>
+                    <p>{artwork.core_address ? 'Reports for this catalog go to the ArtSoul contact inbox.' : artwork.report_count === 0 ? 'No artwork reports' : `${artwork.report_count} artwork ${artwork.report_count === 1 ? 'report' : 'reports'} (${artwork.pending_count} pending, ${artwork.actioned_count} active)`}</p>
                     {artwork.donation_report_count > 0 && <p>{artwork.donation_report_count} donation-message {artwork.donation_report_count === 1 ? 'report' : 'reports'}</p>}
                     {artwork.hidden && artwork.hidden_reason && <p className="protocol-admin-report-text">Hidden: {artwork.hidden_reason}</p>}
                     <div className="protocol-admin-card-actions">
                         {artwork.report_count > 0 && <button type="button" disabled={busy} onClick={() => onReview(artwork, artwork.actioned_count > 0 ? 'actioned' : artwork.pending_count > 0 ? 'pending_review' : 'all')}>Review artwork reports</button>}
                         {artwork.donation_report_count > 0 && <button type="button" disabled={busy} onClick={() => onReview({...artwork,target_type:'donation_message'},'all')}>Review donation reports</button>}
-                        {(!artwork.hidden || artwork.actioned_count === 0) && <button type="button" className="admin-catalog-visibility" disabled={busy} onClick={() => setDecision(artwork)}>{artwork.hidden ? 'Restore artwork' : 'Hide artwork'}</button>}
+                        {!artwork.archive_hold && (!artwork.hidden || artwork.core_address || artwork.actioned_count === 0) && <button type="button" className="admin-catalog-visibility" disabled={busy} onClick={() => setDecision(artwork)}>{artwork.hidden ? 'Restore artwork' : 'Hide artwork'}</button>}
                     </div>
                     {artwork.hidden && artwork.actioned_count > 0 && <p>Resolve active artwork reports before restoring.</p>}
+                    {artwork.archive_hold && <p>An earlier moderation decision requires review before this work can be shown.</p>}
                     </div>
                 </article>)}
             </div>

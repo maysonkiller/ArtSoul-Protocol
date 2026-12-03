@@ -38,7 +38,7 @@ const features = [
   '20261029212603_notification_reorg_identity', '20261029220854_recovery_cache_obligation',
   '20261101120000_nft_transfer_coverage', '20261101130000_verified_nft_owners', '20261101140000_verified_nft_history',
   '20261202125829_ordinary_public_artwork_receipts', '20261203000100_ordinary_worker_status',
-  '20261203000200_ordinary_auction_receipts'
+  '20261203000200_ordinary_auction_receipts', '20261203000300_ordinary_catalog_visibility'
 ];
 // These tables deliberately accept writes only through protected RPCs.
 const rpcOnly = [
@@ -158,16 +158,22 @@ test('Data API migrations work without implicit table or sequence grants (Postgr
   }
   await t.test('only server reads can access ordinary receipt and health projections', () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
-      for (const table of ['ordinary_worker_status', 'ordinary_paid_auction_receipts']) {
+      for (const table of ['ordinary_worker_status', 'ordinary_paid_auction_receipts','ordinary_visibility_decisions','active_ordinary_registrations']) {
         assert.equal(query(`SELECT has_table_privilege('${role}','artsoul_private.${table}',
           'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')`), 'f');
       }
-      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint', 'ordinary_artwork_auction_receipts']) {
+      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint', 'ordinary_artwork_auction_receipts','ordinary_catalog_visibility','ordinary_catalog_receipts']) {
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','SELECT')`), role === 'service_role' ? 't' : 'f');
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','INSERT,UPDATE,DELETE')`), 'f');
       }
+      assert.equal(query(`SELECT has_function_privilege('${role}',
+        'public.review_ordinary_visibility(integer,text,text,numeric,boolean,text,text,timestamptz)','EXECUTE')`),
+        role === 'service_role' ? 't' : 'f');
     }
     assert.equal(query("SELECT relrowsecurity FROM pg_class WHERE oid='artsoul_private.ordinary_worker_status'::regclass"), 't');
+  });
+  await t.test('ordinary catalog moderation is registration-scoped and preserves ambiguous restrictions', () => {
+    query(fs.readFileSync('test/fixtures/ordinary-catalog-visibility.sql','utf8'));
   });
   await t.test('the appearance setting checks the staff and authority revisions in the write transaction', () => {
     query(fs.readFileSync('test/fixtures/aura-border-setting.sql', 'utf8'));

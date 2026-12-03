@@ -71,6 +71,26 @@ function supabaseResponse(payload, status = 200) {
   };
 }
 
+test('ordinary artwork reports do not reach the archived complaint RPC', async t => {
+  const [{ default: handler }] = await modules;
+  const cookie = await sessionCookie();
+  t.mock.method(globalThis, 'fetch', () => assert.fail('an archived complaint must never be written'));
+  const previous = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG;
+  try {
+    for (const [mode, body] of [['true', {chain_id:84532, artwork_id:'1'}],
+      ['false', {chain_id:84532, artwork_id:'1', core_address:'0x' + '1'.repeat(40)}]]) {
+      process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG = mode;
+      const res = responseHarness();
+      await handler(request(body, cookie), res);
+      assert.equal(res.statusCode, 409);
+      assert.equal(res.body.error, 'ISSUER_REPORT_CONTACT_REQUIRED');
+    }
+  } finally {
+    if (previous === undefined) delete process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG;
+    else process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG = previous;
+  }
+});
+
 test('reporting stays fail-closed when the server feature flag is disabled', async () => {
   const [{ default: handler }] = await modules;
   process.env.ARTSOUL_REPORTING_ENABLED = 'false';
