@@ -217,13 +217,19 @@ async function historyPage(path) {
 
 function receiptTimelineResponse(work) {
   if (!work) return { statusCode: 404, body: { error: 'ARTWORK_NOT_FOUND' } };
+  const auctions = work.open_hash ? [{ auction_id: work.auction_id, creator: work.creator, start_price: work.start_wei,
+    duration: work.duration_seconds, transaction_hash: work.open_hash, block_number: work.open_block,
+    log_index: work.open_log, indexed_at: work.open_time }] : [];
+  const endings = work.open_hash ? [{ auction_id: work.auction_id, winner: work.first_collector, winning_bid: work.price_wei,
+    transaction_hash: work.sale_hash, block_number: work.sale_block, log_index: work.close_log,
+    indexed_at: work.mint_time, settlement_deadline: work.payment_deadline }] : [];
   const settlements = work.token_id ? [{ auction_id: work.auction_id, token_id: work.token_id, winner: work.first_collector,
     final_price: work.price_wei, settlement_status: 'completed', transaction_hash: work.sale_hash,
     block_number: work.sale_block, log_index: work.sale_log, indexed_at: work.mint_time }] : [];
   return { statusCode: 200, body: { success: true, source: 'ordinary_artwork_receipts', chain_id: work.chain_id,
     artwork_id: work.artwork_id, core_address: work.core_address, nft_address: work.nft_address,
     roles: { creator_address: work.creator, first_collector_address: work.first_collector, current_owner_address: null },
-    events: buildTimeline({ artwork: work, settlements, auctions: [], endings: [], resaleHistory: [], listingEvents: [] }),
+    events: buildTimeline({ artwork: work, settlements, auctions, endings, resaleHistory: [], listingEvents: [] }),
     complete: false, truncated_sources: ['lifecycle', 'transfers'] } };
 }
 

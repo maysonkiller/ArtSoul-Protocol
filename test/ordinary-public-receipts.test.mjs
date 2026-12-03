@@ -113,3 +113,40 @@ test('registration pages are issuer-scoped, bounded and ordered numerically even
   assert.equal(mock.mock.callCount(), count);
   assert.equal((await invoke(artworks, { limit: '200' }, {})).body.receipt_catalog, undefined);
 });
+
+test('verified opening and closing receipts extend a partial timeline without certifying coverage', async t => {
+  const env = { ARTSOUL_ORDINARY_RECEIPTS_ENABLED: 'true', ARTSOUL_ORDINARY_AUCTION_RECEIPTS_ENABLED: 'true',
+    ARTSOUL_NFT_OWNERSHIP_ENABLED: 'false', SUPABASE_URL: 'https://receipts.test', SUPABASE_SERVICE_ROLE_KEY: 'test' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => { for (const [k,v] of Object.entries(previous)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  const auction = {open_hash: '0x9c13f650612551c6a13d0be018ce0cdc44036ba43de0e36e7a8b74f29e45d42d', open_block: 63601279,
+    open_log: 4, open_time: '2026-11-25T21:28:44Z', start_wei: '1000000000000000', duration_seconds: 86400,
+    close_log: 5, payment_deadline: '2026-11-27T21:49:37Z'};
+  let rows = [{...registration, ...sale, ...auction}];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    assert.equal(url.pathname, '/rest/v1/ordinary_artwork_auction_receipts');
+    for (const [key,value] of Object.entries(query)) assert.equal(url.searchParams.get(key), 'eq.' + value);
+    return Response.json(rows);
+  });
+  const {code, body} = await invoke(provenance);
+  assert.equal(code, 200);
+  assert.deepEqual(body.events.map(e => e.type), ['artwork_registered','auction_started','auction_ended','settlement_completed']);
+  assert.deepEqual(body.events.slice(1,3).map(e => [e.transaction_hash,e.block_number,e.log_index]), [
+    [auction.open_hash,auction.open_block,auction.open_log], [sale.sale_hash,sale.sale_block,auction.close_log]
+  ]);
+  assert.equal(body.events[1].start_price, '0.001');
+  assert.equal(body.events[2].highest_bidder_address, mint.firstCollector);
+  assert.equal(body.complete, false);
+  assert.equal(body.roles.current_owner_address, null);
+  for (const malformed of [{close_log:sale.mint_log}, {duration_seconds:60}, {open_hash:null},
+    {open_time:auction.payment_deadline}, {open_block:registration.block_number-1}, {start_wei:'1000000000000001'}]) {
+    rows = [{...registration, ...sale, ...auction, ...malformed}];
+    assert.equal((await invoke(provenance)).code, 503);
+  }
+  rows = [{...registration, ...sale, ...Object.fromEntries(Object.keys(auction).map(key => [key,null]))}];
+  assert.equal((await invoke(provenance)).body.events.length, 2);
+  rows = [];
+  assert.equal((await invoke(provenance)).code, 404);
+});
