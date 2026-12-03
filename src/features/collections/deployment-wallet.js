@@ -40,10 +40,13 @@ export async function estimateCollectionCreation(request, rpc) {
         throw new Error('The opening time has passed on Base Sepolia. Choose a future start and review again.');
     }
     const nonce = toQuantity(await rpc('eth_getTransactionCount', [request.tx.from, 'pending']));
-    const [gas, price] = await Promise.all([rpc('eth_estimateGas', [{ ...request.tx, nonce }]), rpc('eth_gasPrice', [])]);
+    return { nonce, address: getCreateAddress({ from: request.tx.from, nonce }), ...await estimateTestGas({ ...request.tx, nonce }, rpc) };
+}
+
+export async function estimateTestGas(tx, rpc) {
+    const [gas, price] = await Promise.all([rpc('eth_estimateGas', [tx]), rpc('eth_gasPrice', [])]);
     if (BigInt(gas) <= 0n || BigInt(price) <= 0n) throw new Error('The wallet could not estimate the test gas.');
-    return { nonce, address: getCreateAddress({ from: request.tx.from, nonce }), gas: BigInt(gas).toString(),
-        gasCost: formatEther(BigInt(gas) * BigInt(price)) };
+    return { gas: BigInt(gas).toString(), gasCost: formatEther(BigInt(gas) * BigInt(price)) };
 }
 
 export async function submitCollectionCreation(request, estimate, rpc, beforeRequest) {
@@ -76,6 +79,7 @@ export async function checkCollectionCreation(request, nonce, hash, rpc) {
     const address = getCreateAddress({ from: request.tx.from, nonce });
     if (receipt.status !== '0x1' || !receipt.contractAddress || getAddress(receipt.contractAddress) !== address) throw new Error('Unexpected collection address in the creation receipt.');
     const runtime = await rpc('eth_getCode', [address, { blockHash: receipt.blockHash, requireCanonical: true }]);
-    if (!reviewedCollectionRuntime(runtime)) throw new Error('The deployed code differs from the reviewed collection contracts.');
-    return { status: 'created', address };
+    const runtimeHash = reviewedCollectionRuntime(runtime);
+    if (!runtimeHash) throw new Error('The deployed code differs from the reviewed collection contracts.');
+    return { status: 'created', address, runtimeHash };
 }

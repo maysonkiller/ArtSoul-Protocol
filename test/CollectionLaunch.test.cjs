@@ -68,6 +68,7 @@ describe('Additive Collection Launch security and accounting', function () {
     const {rehearsalNft} = await import('../scripts/rehearsal-review/deployment.mjs');
     const {collectionDeploymentRequest, estimateCollectionCreation, submitCollectionCreation, checkCollectionCreation} =
       await import('../src/features/collections/deployment-wallet.js');
+    const {reviewNextCollectionPhase, submitNextCollectionPhase} = await import('../src/features/collections/phase-wallet.js');
     const {readCollectionLockReceipt} = await import('../scripts/read-collection-opening-receipts.mjs');
     const rpc = (method, params) => network.provider.send(method, params);
     const chain = BigInt(await rpc('eth_chainId', []));
@@ -130,8 +131,43 @@ describe('Additive Collection Launch security and accounting', function () {
       const [royaltyReceiver, royalty] = await collection.royaltyInfo(1, 10000);
       assert.equal(royaltyReceiver, review.template === 'CollectionLaunch' ? signers[4].address : creator.address);
       assert.equal(royalty, BigInt(draft.creatorEarnings.bps));
-      for (const phase of review.phases) await tx(creator.sendTransaction({to: collection.target, data: phase.data}));
-      const locked = await tx(creator.sendTransaction({to: collection.target, data: review.lock.data}));
+      const creation = {hash, nonce: estimate.nonce, address: checked.address};
+      const next = () => reviewNextCollectionPhase(request, creation, walletRpc);
+      const submit = action => submitNextCollectionPhase(request, creation, action, walletRpc, () => {});
+      await tx(collection.pause());
+      await assert.rejects(next(), /collection is paused/);
+      await tx(collection.unpause());
+      const noForgeSnapshot = await rpc('evm_snapshot', []);
+      await tx(collection.setForge(collection.target));
+      await assert.rejects(next(), /forge setting differs/);
+      await rpc('evm_revert', [noForgeSnapshot]);
+      await assert.rejects(reviewNextCollectionPhase(request, creation, async (m,p) => {
+        const answer = await walletRpc(m,p);
+        return m === 'eth_getBlockByNumber' && p[0] === 'latest' ? {...answer,timestamp:ethers.toQuantity(openingStart)} : answer;
+      }), /opening time has passed/);
+      const firstAction = await next();
+      assert.equal(firstAction.index, 0);
+      assert.equal(firstAction.tx.data, review.phases[0].data);
+      await assert.rejects(reviewNextCollectionPhase(request, creation, (m,p) => m === 'eth_accounts' ? [signers[2].address] : walletRpc(m,p)), /current owner/);
+      await assert.rejects(reviewNextCollectionPhase(request, creation, (m,p) => m === 'eth_getTransactionCount' && p[1] === 'pending' ? '0xffff' : walletRpc(m,p)), /transaction is pending/);
+      await submit(firstAction);
+      await assert.rejects(submit(firstAction), /changed/);
+      const changed = structuredClone(draft);
+      changed.phases[0].pricing.priceEth = '0.000000000000000050';
+      const other = await collectionDeploymentRequest(JSON.stringify(changed), () => bundled);
+      await assert.rejects(reviewNextCollectionPhase(other, creation, walletRpc), /differs from this draft/);
+      // Reconstruct from the original stored draft after only the first confirmation.
+      const resumed = await collectionDeploymentRequest(JSON.stringify(draft), () => bundled);
+      const secondAction = await reviewNextCollectionPhase(resumed, creation, walletRpc);
+      assert.equal(secondAction.index, 1);
+      assert.equal(secondAction.tx.data, review.phases[1].data);
+      await submit(secondAction);
+      const lockAction = await next();
+      assert.equal(lockAction.status, 'lock');
+      assert.equal(lockAction.tx.data, review.lock.data);
+      const locked = await provider.getTransactionReceipt(await submit(lockAction));
+      assert.deepEqual(await next(), {status:'locked',index:2});
+      await assert.rejects(submit(lockAction), /changed/);
       await time(openingStart);
       await tx(collection.connect(signers[2]).bid(0, {value: 420n}));
       await time(openingStart + 105);

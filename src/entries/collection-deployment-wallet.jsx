@@ -22,6 +22,7 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
     const [stage, setStage] = useState(null);
     const [message, setMessage] = useState('');
     const [hashInput, setHashInput] = useState('');
+    const [phase, setPhase] = useState(null);
     const [busy, setBusy] = useState(false);
     const guard = useRef(false);
     const current = useRef(true);
@@ -48,6 +49,7 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
 
     async function prepare(api) {
         setStage(null);
+        setPhase(null);
         const request = await api.collectionDeploymentRequest(draftJson, loadTemplate);
         const saved = JSON.parse(localStorage.getItem(request.key));
         if (saved) {
@@ -109,6 +111,29 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
         setStage({ request, saved: record, verified: true });
     }
 
+    async function readPhases() {
+        setPhase(null);
+        const { reviewNextCollectionPhase } = await import('../features/collections/phase-wallet.js');
+        setPhase(await reviewNextCollectionPhase(stage.request, stage.saved, await selectedWallet()));
+    }
+
+    async function submitPhase() {
+        if (!creationEnabled || !phase?.tx || !stage?.verified) return;
+        if (!navigator.locks?.request) throw new Error('Use an HTTPS browser with Web Locks support to review one phase transaction at a time.');
+        const { request, saved } = stage;
+        await navigator.locks.request(request.key, async () => {
+            const { submitNextCollectionPhase } = await import('../features/collections/phase-wallet.js');
+            const hash = await submitNextCollectionPhase(request, saved, phase, await selectedWallet(), () => {
+                if (!current.current) throw new Error('The draft changed. Review the current settings.');
+                setPhase(null);
+            });
+            const record = { ...saved, phaseHash: hash };
+            localStorage.setItem(request.key, JSON.stringify(record));
+            setStage({ request, saved: record, verified: true });
+            setMessage('Phase transaction submitted. Check phase progress after confirmation.');
+        });
+    }
+
     return <div className="launch-footer" aria-label="Test wallet deployment">
         <h3>Review with a test wallet</h3>
         <p className="launch-help">Check the creator account and get the network’s gas estimate. Creating the contract transfers 0 test ETH. Minting stays closed until its phases are configured and locked.</p>
@@ -118,7 +143,7 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
                 <div><dt>Network</dt><dd>Base Sepolia (84532)</dd></div>
                 <div><dt>Creator</dt><dd><bdi>{stage.request.tx.from}</bdi></dd></div>
                 <div><dt>Expected contract</dt><dd><bdi>{stage.estimate.address}</bdi></dd></div>
-                <div><dt>Estimated execution fee</dt><dd>{stage.estimate.gasCost} test ETH · {stage.estimate.gas} gas</dd></div>
+                <div><dt>Estimated execution fee</dt><dd>{stage.estimate.gasCost} test ETH ({stage.estimate.gas} gas)</dd></div>
             </dl>
             <p className="launch-help">Your wallet shows the final estimate including Base data fees.{creationEnabled ? '' : ' This release provides wallet estimates only. Test deployments open on the rehearsal release.'}</p>
             {creationEnabled && <button type="button" disabled={busy} onClick={() => run(submit)}>Save draft and review creation in wallet</button>}
@@ -131,6 +156,20 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
                 <button type="button" disabled={busy} onClick={() => run(checkReceipt)}>Check creation receipt</button>}
             {creationEnabled && !stage.saved.hash && <button type="button" disabled={busy} onClick={() => run(submit)}>Review the same creation request again</button>}
         </>}
+        {stage?.verified && <section aria-label="Configure collection phases">
+            <h4>Configure collection phases</h4>
+            <button type="button" disabled={busy} onClick={() => run(readPhases)}>Check phase progress</button>
+            {stage.saved.phaseHash && <p><a href={explorer + '/tx/' + stage.saved.phaseHash}>View last phase transaction</a></p>}
+            {phase && <p>{phase.index} of {stage.request.review.phases.length} phases recorded. {phase.status === 'locked' ? 'The on-chain configuration is locked. The contract follows its scheduled auction and mint conditions.' : ''}</p>}
+            {phase?.tx && <>
+                <p>{phase.status === 'lock' ? 'Lock both reviewed phases permanently. Collectors can interact with the contract at the scheduled times under the recorded terms.' :
+                    `Next phase: ${stage.request.review.phases[phase.index].name}. Allocation ${stage.request.review.phases[phase.index].config.allocation}. Starts ${new Date(stage.request.review.phases[phase.index].config.start * 1000).toISOString()}.`}</p>
+                <p className="launch-help">This request sends 0 test ETH on Base Sepolia. The estimated execution fee is {phase.gasCost} test ETH. Review the final fee in your wallet.</p>
+                {creationEnabled && <button type="button" disabled={busy} onClick={() => run(submitPhase)}>
+                    {phase.status === 'lock' ? 'Review permanent lock in wallet' : `Review phase ${phase.index + 1} in wallet`}
+                </button>}
+            </>}
+        </section>}
         <p className="launch-help" role="status">{busy ? 'Checking wallet request…' : message}</p>
     </div>;
 }

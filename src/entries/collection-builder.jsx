@@ -289,8 +289,8 @@ function Builder() {
                         </div>
                         <details className="launch-details"><summary>Review contract recipients</summary>
                             <p className="launch-help">Marketplace registry <bdi>{rehearsalCore}</bdi></p>
-                            <p className="launch-help">Protocol treasury <bdi>{rehearsalProtocolTreasury}</bdi> · <a href={`https://sepolia.basescan.org/block/${rehearsalTreasuryReferenceBlock}`}>Verified block {rehearsalTreasuryReferenceBlock}</a></p>
-                            <p className="launch-help">Royalty {Number(draft.creatorEarnings.bps) / 100}% · {hasFirstWorkMint(draft) ? 'Paid to the creator wallet' : draft.creatorEarnings.recipients[0]?.address || draft.deploymentReview?.royaltyReceiver || 'Enter a receiver above'}</p>
+                            <p className="launch-help">Protocol treasury <bdi>{rehearsalProtocolTreasury}</bdi> (<a href={`https://sepolia.basescan.org/block/${rehearsalTreasuryReferenceBlock}`}>verified at block {rehearsalTreasuryReferenceBlock}</a>)</p>
+                            <p className="launch-help">Royalty {Number(draft.creatorEarnings.bps) / 100}%. {hasFirstWorkMint(draft) ? 'Paid to the creator wallet.' : draft.creatorEarnings.recipients[0]?.address || draft.deploymentReview?.royaltyReceiver || 'Enter a receiver above.'}</p>
                         </details>
                         <button type="button" onClick={() => exportContractReview(true)}>Download deployment review</button>
                         <p role="status" className="launch-help">{deploymentMessage}</p>
