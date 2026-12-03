@@ -44,6 +44,10 @@ test('the hosted guest candidate requires an isolated origin and the ordinary in
         { SUPABASE_URL: 'https://other.example' }, { NEXT_PUBLIC_SUPABASE_URL: 'https://other.example' }]) {
         assert.throws(() => buildBrowserContractRelease(original, { ...guest, ...change }));
     }
+    const shared = 'bexigvqrunomwtjsxlej';
+    const sharedUrl = 'https://' + shared + '.supabase.co';
+    assert.throws(() => buildBrowserContractRelease(original, { ...guest, ARTSOUL_GUEST_SUPABASE_PROJECT_REF: shared,
+        SUPABASE_URL: sharedUrl, NEXT_PUBLIC_SUPABASE_URL: sharedUrl }));
     assert.equal(buildBrowserContractRelease(original, guest), buildBrowserContractRelease(original, env));
     assert.equal(buildBrowserContractRelease(original, { ...branch, VERCEL_GIT_COMMIT_REF: 'unrelated' }), original);
     assert.equal(buildBrowserContractRelease(original, { ...branch, VERCEL_ENV: 'production' }), original);
