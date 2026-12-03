@@ -71,6 +71,7 @@ test('title, description and details share one tight transparent card with Gemin
 });
 
 test('mobile scroll order matches the rebuilt blocks and disables motion', () => {
+    assert.match(html, /@media \(max-width: 900px\)\s*\{[^}]*body:has\(#as-scene-button\) \.artwork-page-shell\s*\{\s*padding-bottom: calc\(4\.5rem \+ env\(safe-area-inset-bottom, 0px\)\)/);
     const orderRules = [
         ['artwork-page-left \\.artwork-mobile-media', 'artwork-mobile-media', 1],
         ['artwork-page-left \\.artwork-mobile-context', 'artwork-mobile-context', 2],

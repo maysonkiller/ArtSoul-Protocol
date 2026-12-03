@@ -242,6 +242,13 @@ body.classic,
             cursor: not-allowed;
             opacity: 0.5;
         }
+
+        @media (max-width: 900px) {
+            /* Leave a clear tap target above the floating appearance control. */
+            body:has(#as-scene-button) .artwork-page-shell {
+                padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+            }
+        }
     </style>
     <link rel="stylesheet" href="/mobile-no-motion.css?v=8">
     <link rel="stylesheet" href="/tailwind-build.css?v=1">
