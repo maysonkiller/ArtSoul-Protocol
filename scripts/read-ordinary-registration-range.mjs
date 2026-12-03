@@ -4,9 +4,9 @@ import { InputError, readReviewedOrdinaryPair, verifyPairReading } from './read-
 import { sequencedRead } from './serve-rehearsal-review.mjs';
 import { requireIndependentProviders } from './verify-treasury-safes.mjs';
 
-export async function discoverOrdinaryRegistrations(pair, fromBlock, blockNumber, providers, previousBlockHash) {
+export async function discoverOrdinaryRegistrations(pair, fromBlock, blockNumber, providers, previousBlockHash, countOnly = false) {
     if (pair.chainId !== 84532 || !Number.isSafeInteger(fromBlock) || fromBlock < 1 ||
-        !Number.isSafeInteger(blockNumber) || blockNumber < fromBlock || blockNumber - fromBlock >= 1000 ||
+        !Number.isSafeInteger(blockNumber) || blockNumber < fromBlock || blockNumber - fromBlock >= (countOnly ? 1000000 : 1000) ||
         (previousBlockHash !== undefined && !/^0x[0-9a-f]{64}$/.test(previousBlockHash))) {
         throw new InputError('Choose a range of 1 to 1000 Base Sepolia blocks and an optional predecessor hash.');
     }
@@ -14,7 +14,7 @@ export async function discoverOrdinaryRegistrations(pair, fromBlock, blockNumber
     const tag = '0x' + blockNumber.toString(16);
     const header = await providers[0]('eth_getBlockByNumber', [tag, false]);
     if (header?.number !== tag) throw new Error('Registration range endpoint is unavailable.');
-    const range = { fromBlock, blockNumber, blockHash: header.hash, previousBlockHash };
+    const range = { fromBlock, blockNumber, blockHash: header.hash, previousBlockHash, countOnly };
     const { locations, ...coverage } = await verifyPairReading(pair, range, providers, readOrdinaryRegistrationRange);
     const registrations = [];
     for (const location of locations) {

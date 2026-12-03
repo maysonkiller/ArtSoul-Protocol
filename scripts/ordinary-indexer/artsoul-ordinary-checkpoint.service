@@ -1,0 +1,19 @@
+[Unit]
+Description=Publish the observed ArtSoul Base Sepolia checkpoint
+After=artsoul-ordinary-indexer.service
+
+[Service]
+Type=oneshot
+User=artsoul-ordinary
+Group=artsoul-ordinary
+WorkingDirectory=/opt/artsoul-ordinary/current
+Environment=PM2_HOME=/var/lib/artsoul-ordinary/pm2
+ExecStart=/usr/bin/node scripts/ordinary-indexer/check.cjs --publish-ready
+TimeoutStartSec=115
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+InaccessiblePaths=-/opt/artsoul
+ReadWritePaths=/var/lib/artsoul-ordinary

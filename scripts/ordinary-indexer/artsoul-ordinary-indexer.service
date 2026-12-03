@@ -1,0 +1,27 @@
+[Unit]
+Description=ArtSoul Base Sepolia registration and NFT history
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=artsoul-ordinary
+Group=artsoul-ordinary
+WorkingDirectory=/opt/artsoul-ordinary/current
+Environment=PM2_HOME=/var/lib/artsoul-ordinary/pm2
+ExecStart=/usr/bin/pm2-runtime start scripts/ordinary-indexer/ecosystem.config.cjs
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+InaccessiblePaths=-/opt/artsoul
+ReadWritePaths=/var/lib/artsoul-ordinary
+
+[Install]
+WantedBy=multi-user.target

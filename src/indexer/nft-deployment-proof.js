@@ -307,9 +307,14 @@ export async function readOrdinaryRegistration(listener, options) {
 // monotonically increasing work count over this exact finalized interval.
 export async function readOrdinaryRegistrationRange(listener, options) {
     const { fromBlock, blockNumber } = options;
+    const countOnly = options.countOnly === true;
+    // This immutable runtime increments workCount exactly once for each registration and never decrements it.
+    if (countOnly && options.expectedCoreCodeHash !== '0x4d18f0243cff1ef906a07a3517949045c6fe3a9e8b584e60bcbe7ad021bef54e') {
+        throw new Error('Empty registration ranges require the reviewed monotonic Core runtime.');
+    }
     if (options.chainId !== 84532 || !Number.isSafeInteger(fromBlock) || fromBlock < 1 ||
-        !Number.isSafeInteger(blockNumber) || blockNumber < fromBlock || blockNumber - fromBlock >= 1000) {
-        throw new Error('Choose a range of 1 to 1000 Base Sepolia blocks.');
+        !Number.isSafeInteger(blockNumber) || blockNumber < fromBlock || blockNumber - fromBlock >= (countOnly ? 1000000 : 1000)) {
+        throw new Error('Invalid bounded Base Sepolia registration range.');
     }
     return readAtNftDeployment(listener, options, async (send, proof, endpoint) => {
         const previousTag = '0x' + (fromBlock - 1).toString(16);
@@ -320,6 +325,7 @@ export async function readOrdinaryRegistrationRange(listener, options) {
         }
         const start = { blockHash: previous.hash.toLowerCase(), requireCanonical: true };
         const code = await send('eth_getCode', [proof.coreAddress, start]);
+        if (countOnly && code === '0x') throw new Error('Empty-range proof predates the reviewed Core.');
         let before = 0n;
         if (code !== '0x') {
             if (!matches(/^0x(?:[0-9a-f]{2})+$/i, code) || keccak256(code) !== proof.coreCodeHash) {
@@ -328,7 +334,10 @@ export async function readOrdinaryRegistrationRange(listener, options) {
             [before] = await readField(send, proof.coreAddress, start, getters, 'workCount', []);
         }
         const [after] = await readField(send, proof.coreAddress, endpoint, getters, 'workCount', []);
-        if (after < before || after - before > 100n) throw new Error('Invalid registration count or range exceeds 100 registrations.');
+        if (after < before) throw new Error('Registration count decreased.');
+        const counts = { ...proof, fromBlock, previousBlockHash: start.blockHash, workCountBefore: before.toString(), workCountAfter: after.toString() };
+        if (countOnly) return { ...counts, locations: [] };
+        if (after - before > 100n) throw new Error('Registration range exceeds 100 registrations.');
         const topic = getters.getEvent('ArtworkRegistered').topicHash;
         const logs = await send('eth_getLogs', [{ address: proof.coreAddress, topics: [topic],
             fromBlock: '0x' + fromBlock.toString(16), toBlock: '0x' + blockNumber.toString(16) }]);
@@ -348,8 +357,7 @@ export async function readOrdinaryRegistrationRange(listener, options) {
             (i > 0 && row.blockNumber === locations[i-1].blockNumber && row.logIndex === locations[i-1].logIndex))) {
             throw new Error('Registration sequence differs from the Core.');
         }
-        return { ...proof, fromBlock, previousBlockHash: start.blockHash, workCountBefore: before.toString(),
-            workCountAfter: after.toString(), locations };
+        return { ...counts, locations };
     }, 'nft');
 }
 

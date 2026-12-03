@@ -1,6 +1,6 @@
 # Ordinary auction testnet workers
 
-The [PM2 profile](../../scripts/ordinary-indexer/ecosystem.config.cjs) runs the existing [finalized-history worker](../../scripts/sync-ordinary-history.mjs) in two modes on Base Sepolia (84532). It watches the [reviewed Core and NFT](../testnet/ordinary-auction-1-settlement.json) and uses the public Base and PublicNode RPC endpoints. Both processes are read-only on the blockchain. They only write evidence and checkpoints to the selected private test database.
+The [PM2 profile](../../scripts/ordinary-indexer/ecosystem.config.cjs) follows the [reviewed contracts](../testnet/ordinary-auction-1-settlement.json) on Base Sepolia (84532). Both streams use the same public Tenderly and PublicNode RPCs so their conservative finalized head can agree. Both [workers](../../scripts/sync-ordinary-history.mjs) read finalized chain data and append evidence to the private ArtSoul Supabase schema.
 
 | PM2 process | First retained block | Records |
 | --- | ---: | --- |
@@ -12,10 +12,10 @@ These are the existing rehearsal origins. A fresh store starts at the same revie
 ## Provision the rehearsal store
 
 1. Use the reviewed release directory on the test host with its locked dependencies installed. Keep the currently running prototype release in place. The existing host had Node 22.23.4 and PM2 7.0.1 on December 2.
-2. Select the destination for continuous intake. The founder selected the private ArtSoul Supabase schema for the bounded rehearsal import. The same private tables can serve the worker and the website's service-only projection when continuous intake is enabled. A separate database is also suitable for a rehearsal and needs its own read path if it is to serve the website. Install indexer migrations 018, 020, 022, 023, 024 and 025 in the selected store. Its worker login needs full visibility of the private ordinary evidence tables and permission to append rows. Both streams lock the issuer row with `SELECT ... FOR UPDATE`, which also requires `UPDATE` privilege on at least one issuer column. Keep the existing append-only trigger on the issuer table. Validate locking under the service login in a transaction that rolls back before enabling continuous intake. A read-only password, a Supabase browser credential or a role filtered by row-level security cannot run this worker. The preview uses a read-only transaction with row security disabled to detect insufficient visibility. Keep these tables closed to browser roles.
+2. Use the existing ArtSoul Supabase project and its private issuer-scoped tables. Install indexer migrations 018, 020, 022, 023, 024 and 025, the [worker observation table](../../sql/migrations/20261203000100_ordinary_worker_status.sql) and the [verified empty-registration constraint](../../sql/migrations/20261203000400_verified_empty_registration_ranges.sql). Seed the reviewed registration and NFT origins before using the [scoped login](../../scripts/ordinary-indexer/provision-base-sepolia.sql). It has read and append access for this pair, one column privilege to lock the immutable issuer and permission to update its own observation. RLS stays on for this login. The read-only preflight requires both origins and verifies the issuer addresses and code hashes. Other roles must pass the existing full-visibility check.
 3. Use the host's secret installation mechanism to put a single PostgreSQL connection URI for that store in `/etc/artsoul/ordinary-base-sepolia/database-url`, readable only by the service account. Specify its database name and `sslmode=verify-full`. Install the database CA or provide its trusted CA file when needed. The protected file takes precedence over inherited database variables. Avoid entering the URI in shell history or placing it in the PM2 configuration.
 
-On December 2 the existing process and its two operational environment files had the prototype database and Base RPC settings. They had none of the dedicated ordinary database URL, two ordinary RPC variables or ordinary range size. The dedicated database file was absent. The PM2 profile supplies both public RPCs and both pacing settings. It never falls back to the prototype database or its RPC credentials.
+On December 3 the existing host gained a dedicated OS account, PM2 home, release directory and database login. The login uses a verified direct TLS connection and has no rights on unrelated application tables. The host retained the prototype release and its PM2 service.
 
 ## Read-only preflight
 
@@ -30,6 +30,8 @@ Status compares each private cursor with the finalized headers returned by both 
 
 ## Start, observe and stop
 
+The hosted processes run as `artsoul-ordinary` under the [systemd service](../../scripts/ordinary-indexer/artsoul-ordinary-indexer.service). Its [timer](../../scripts/ordinary-indexer/artsoul-ordinary-checkpoint.timer) calls the [observation service](../../scripts/ordinary-indexer/artsoul-ordinary-checkpoint.service) every minute. Use `systemctl status artsoul-ordinary-indexer.service artsoul-ordinary-checkpoint.timer` to inspect them. Use the service account and `PM2_HOME=/var/lib/artsoul-ordinary/pm2` for the PM2 commands below. Compare actual Supabase progress with both RPC readings before declaring readiness.
+
 ```sh
 pm2 start scripts/ordinary-indexer/ecosystem.config.cjs
 pm2 logs artsoul-ordinary-registrations --out --lines 2 --nostream --raw
@@ -37,7 +39,7 @@ pm2 logs artsoul-ordinary-nfts --out --lines 2 --nostream --raw
 node scripts/ordinary-indexer/check.cjs --ready
 ```
 
-Each stream uses one database connection, batches at most 200 blocks, spaces its requests to each RPC and waits ten seconds between catch-up batches. Once caught up, it checks once per minute. Documented HTTP throttling honors Retry-After. Temporary transport failures back off. An invalid origin, a missing credential or contradictory evidence stops that process with exit 78. PM2 leaves it stopped for inspection. Regular process crashes can restart and resume at the last committed range.
+Registrations use up to 1,000 blocks per event scan. Both nodes can prove up to 1,000,000 empty blocks by checking the canonical endpoints, the reviewed immutable Core runtime and matching monotonic work counts before and after the interval. A count increase forces smaller intervals and receipt enumeration. Known receipt heights can suggest splits. The NFT worker enumerates transfer and resale logs in windows of up to 50,000 blocks, including when supply stays constant. Explicit provider size limits reduce the next attempted window from the same cursor. Base public log queries are individually limited to 200 blocks. Both streams pace RPC requests, wait ten seconds between catch-up batches and respect backoff. Once caught up they check every minute.
 
 Readiness requires a caught-up cursor and a successful observation made in the preceding 120 seconds by the PID currently running that stream. Its hash and height must agree with the database read. A new process, a stale log or an old success from a reused name cannot pass the check. The command exits unsuccessfully until both streams meet these conditions. PM2's restart, stop and single-process selection apply only to the named configuration. [PM2 configuration](https://pm2.keymetrics.io/docs/usage/application-declaration/) · [PM2 restart policies](https://pm2.keymetrics.io/docs/usage/restart-strategies/)
 
@@ -51,7 +53,7 @@ Stopping both processes preserves all committed evidence. A subsequent start res
 
 ## Publish the worker observation to the test website
 
-The guest showcase on `local/artist-candidate` and its corrected candidate on `codex/local-guest-verification` need a dedicated database. The shared rehearsal schema serves a different release. In Vercel, assign overrides to **Preview** and select the exact branch being deployed for every setting below. Check the branch and target in the settings metadata before rebuilding.
+The active catalog may use the existing ArtSoul Supabase project when the website is set to the reviewed Base Sepolia issuer. Its server reads issuer-qualified views. An earlier isolated guest deployment used a separate database. A preview should scope Vercel settings to its exact branch and check their targets before rebuilding.
 
 - Set `ARTSOUL_BROWSER_ISSUER=ordinary`, both reviewed Base Sepolia address pins, and `ARTSOUL_ORDINARY_RECEIPTS_ENABLED=true` and `ARTSOUL_ORDINARY_STATUS_ENABLED=true`.
 - Set `ARTSOUL_GUEST_SUPABASE_PROJECT_REF` to the dedicated project's ref. Point both `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` at its API origin. The guest branch build checks these settings before emitting the browser configuration.

@@ -9,7 +9,7 @@ import { commitOrdinaryRegistrationRange, ordinaryRegistrationProgress } from '.
 import { discoverOrdinaryRegistrations } from './read-ordinary-registration-range.mjs';
 import { checkOrdinaryTransferRange } from './read-ordinary-transfer-range.mjs';
 import { InputError, readReviewedOrdinaryPair, verifyPairReading } from './read-reviewed-ordinary-pair.mjs';
-import { sequencedRead } from './serve-rehearsal-review.mjs';
+import { ordinaryHistoryRpc } from './ordinary-indexer/history-rpc.mjs';
 import { confirmFinalizedBlock, finalizedBlock, requireIndependentProviders } from './verify-treasury-safes.mjs';
 
 const hash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value) && value !== ZeroHash;
@@ -32,11 +32,26 @@ export async function ordinaryDatabaseConnection(env) {
     return env.ARTSOUL_ORDINARY_DATABASE_URL;
 }
 
-async function readSnapshot(pool, read) {
+async function readSnapshot(pool, pair, read) {
     const client = await pool.connect();
     try {
         await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-        await client.query('SET LOCAL row_security = off');
+        const { rows: [scope] } = await client.query("SELECT current_user = 'artsoul_ordinary_ingest' AS scoped");
+        if (scope.scoped) {
+            // This login is confined by RLS to one already-seeded issuer. Hidden anchors must fail closed.
+            const anchor = await client.query(`SELECT 1 FROM artsoul_private.ordinary_issuers i
+                WHERE i.chain_id=$1 AND i.core_address=$2 AND i.nft_address=$3
+                    AND i.core_code_hash=$4 AND i.nft_code_hash=$5
+                    AND EXISTS (SELECT 1 FROM artsoul_private.ordinary_registration_ranges r
+                        WHERE (r.chain_id,r.core_address)=(i.chain_id,i.core_address) AND r.from_block=r.origin_block)
+                    AND EXISTS (SELECT 1 FROM artsoul_private.ordinary_nft_ranges n
+                        WHERE (n.chain_id,n.core_address)=(i.chain_id,i.core_address) AND n.from_block=n.origin_block)`,
+                [pair.chainId,pair.coreAddress.toLowerCase(),pair.nftAddress.toLowerCase(),
+                    pair.expectedCoreCodeHash.toLowerCase(),pair.expectedNftCodeHash.toLowerCase()]);
+            if (anchor.rowCount !== 1) throw new Error('Scoped worker does not see both reviewed issuer anchors');
+        } else {
+            await client.query('SET LOCAL row_security = off');
+        }
         const result = await read(client);
         await client.query('COMMIT');
         return result;
@@ -48,23 +63,32 @@ async function readSnapshot(pool, read) {
     }
 }
 
-export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = false, pair, origin, providers, maxBlocks, registrationsOnly = false }) {
+export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = false, pair, origin, providers, maxBlocks, maxEmptyBlocks = maxBlocks, registrationsOnly = false }) {
     if (pair.chainId !== 84532 || !Number.isSafeInteger(origin.fromBlock) || origin.fromBlock < 1 ||
-        !hash(origin.previousBlockHash) || !Number.isSafeInteger(maxBlocks) || maxBlocks < 1 || maxBlocks > 10000) {
+        !hash(origin.previousBlockHash) || !Number.isSafeInteger(maxBlocks) || maxBlocks < 1 || maxBlocks > 50000) {
         throw new InputError('Supply a Base Sepolia pair, a reviewed origin block and predecessor hash, and a bounded range.');
     }
     if (registrationsOnly && maxBlocks > 1000) throw new InputError('Registration windows are limited to 1000 blocks.');
+    if (!Number.isSafeInteger(maxEmptyBlocks) || maxEmptyBlocks < maxBlocks || maxEmptyBlocks > 1000000) throw new InputError('Invalid empty registration proof window.');
     requireIndependentProviders(providers);
     if ((preview || statusOnly) && !pool) throw new InputError('Select a private checkpoint database for the read.');
     let next = { ...origin, bootstrap: true, supply: '0', workCount: '0' };
     const progress = registrationsOnly ? ordinaryRegistrationProgress : ordinaryHistoryProgress;
-    if (preview || statusOnly) next = await readSnapshot(pool, client => progress(client, pair, origin));
+    if (preview || statusOnly) next = await readSnapshot(pool, pair, client => progress(client, pair, origin));
     else if (pool) next = await progress(pool, pair, origin);
     const heads = await Promise.all(providers.map(rpc => finalizedBlock(pair.chainId, rpc)));
     const common = BigInt(heads[0].number) <= BigInt(heads[1].number) ? heads[0] : heads[1];
     await Promise.all(providers.map((rpc, i) => confirmFinalizedBlock(rpc, heads[i], common)));
     const finalized = Number(BigInt(common.number));
-    if (!Number.isSafeInteger(finalized) || next.fromBlock - 1 > finalized) throw new Error('Ordinary finalized head precedes the checkpoint');
+    if (!Number.isSafeInteger(finalized)) throw new Error('Invalid ordinary finalized height');
+    if (next.fromBlock - 1 > finalized) {
+        if (next.fromBlock <= origin.fromBlock) throw new Error('Ordinary finalized head precedes the reviewed origin');
+        const checkpoint = { number: toQuantity(next.fromBlock - 1), hash: next.previousBlockHash };
+        await Promise.all(providers.map((rpc,i) => BigInt(heads[i].number) >= BigInt(checkpoint.number)
+            ? confirmFinalizedBlock(rpc,heads[i],checkpoint) : undefined));
+        // A provider can temporarily report an older finalized head. Never rewind or publish readiness.
+        return { status: 'awaiting-finality', throughBlock: next.fromBlock - 1, blockHash: next.previousBlockHash, finalized };
+    }
     if (statusOnly) {
         const checkpoint = { number: toQuantity(next.fromBlock - 1), hash: next.previousBlockHash };
         await Promise.all(providers.map((rpc, i) => confirmFinalizedBlock(rpc, heads[i], checkpoint)));
@@ -80,18 +104,33 @@ export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = 
         return { status: next.fromBlock === origin.fromBlock ? 'awaiting-first-range' : 'caught-up', throughBlock: finalized, blockHash: common.hash };
     }
     if (registrationsOnly) {
-        const batch = await discoverOrdinaryRegistrations(pair, next.fromBlock, blockNumber, providers, next.previousBlockHash);
-        if (batch.workCountBefore !== next.workCount || (blockNumber === finalized && batch.blockHash !== common.hash.toLowerCase())) {
+        let probeEnd = Math.min(next.fromBlock + maxEmptyBlocks - 1, finalized);
+        if (pool && probeEnd > blockNumber) {
+            // A separately verified receipt can suggest a boundary. Both RPCs still prove every interval.
+            const { rows: [known] } = await pool.query(`SELECT block_number FROM artsoul_private.ordinary_registrations
+                WHERE chain_id=$1 AND core_address=$2 AND artwork_id=$3`,
+                [pair.chainId,pair.coreAddress.toLowerCase(),(BigInt(next.workCount) + 1n).toString()]);
+            if (known) probeEnd = Math.min(probeEnd, Number(known.block_number) - 1);
+        }
+        let batch;
+        while (probeEnd > blockNumber) {
+            const probe = await discoverOrdinaryRegistrations(pair,next.fromBlock,probeEnd,providers,next.previousBlockHash,true);
+            if (probe.workCountBefore !== next.workCount) throw new Error('Empty-range predecessor count differs from the stored checkpoint.');
+            if (probe.workCountAfter === probe.workCountBefore) { batch = probe; break; }
+            probeEnd = next.fromBlock + Math.floor((probeEnd - next.fromBlock) / 2);
+        }
+        batch ??= await discoverOrdinaryRegistrations(pair, next.fromBlock, blockNumber, providers, next.previousBlockHash);
+        if (batch.workCountBefore !== next.workCount || (batch.blockNumber === finalized && batch.blockHash !== common.hash.toLowerCase())) {
             throw new Error('Registration range differs from the previous work count or finalized head.');
         }
         const persist = pool && !preview;
         if (persist) await commitOrdinaryRegistrationRange(pool, pair, origin, batch);
         if (preview) {
-            const current = await readSnapshot(pool, client => progress(client, pair, origin));
+            const current = await readSnapshot(pool, pair, client => progress(client, pair, origin));
             if (current.fromBlock !== next.fromBlock || current.previousBlockHash !== next.previousBlockHash ||
                 current.workCount !== next.workCount) throw new Error('Ordinary registration history checkpoint changed');
         }
-        return { status: persist ? 'committed' : 'verified', fromBlock: next.fromBlock, throughBlock: blockNumber,
+        return { status: persist ? 'committed' : 'verified', fromBlock: next.fromBlock, throughBlock: batch.blockNumber,
             blockHash: batch.blockHash, previousBlockHash: next.previousBlockHash, finalized,
             workCountBefore: batch.workCountBefore, workCountAfter: batch.workCountAfter, registrations: batch.registrations.length };
     }
@@ -112,14 +151,16 @@ export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = 
     }
     const persist = pool && !preview;
     if (persist) await commitOrdinaryHistory(pool, pair, origin, batch, sales, resales);
-    if (preview) await readSnapshot(pool, client => checkOrdinaryHistoryContinuity(client, pair, origin, batch));
+    if (preview) await readSnapshot(pool, pair, client => checkOrdinaryHistoryContinuity(client, pair, origin, batch));
     return { status: persist ? 'committed' : 'verified', fromBlock: batch.fromBlock, throughBlock: batch.blockNumber,
         ...(preview && { previousBlockHash: next.previousBlockHash }),
         blockHash: batch.blockHash, finalized, transfers: batch.events.length, primarySales: sales.length, resales: resales.length,
         supply: batch.mintCoverage.after };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// PM2 imports ESM from its fork wrapper, which stays in argv[1].
+const entryFile = process.env.pm_exec_path || process.argv[1];
+if (entryFile && import.meta.url === pathToFileURL(entryFile).href) {
     let pool;
     try {
         const [file, start, predecessor, mode = '--read-only', ...extra] = process.argv.slice(2);
@@ -131,9 +172,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const pair = await readReviewedOrdinaryPair(file);
         const urls = [process.env.ARTSOUL_ORDINARY_RPC_URL, process.env.ARTSOUL_ORDINARY_RPC_CHECK_URL];
         if (!urls.every(Boolean)) throw new InputError('Configure both independent ordinary RPC endpoints.');
-        const providers = urls.map(sequencedRead);
+        const providers = urls.map(url => ordinaryHistoryRpc(url));
         const origin = { fromBlock: Number(start), previousBlockHash: predecessor.toLowerCase() };
-        const maxBlocks = Number(process.env.ARTSOUL_ORDINARY_RANGE_BLOCKS ?? 200);
+        let maxBlocks = Number(process.env.ARTSOUL_ORDINARY_RANGE_BLOCKS ?? 200);
+        const maxEmptyBlocks = Number(process.env.ARTSOUL_ORDINARY_EMPTY_REGISTRATION_BLOCKS ?? maxBlocks);
         const catchupMs = Number(process.env.ARTSOUL_ORDINARY_CATCHUP_DELAY_MS ?? 1000);
         if (mode === '--follow' && (!Number.isSafeInteger(catchupMs) || catchupMs < 1000 || catchupMs > 60000)) {
             throw new InputError('Use a catch-up delay between 1000 and 60000 milliseconds.');
@@ -146,13 +188,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         for (;;) {
             try {
                 const result = await syncOrdinaryHistory({ pool, preview: mode === '--preview-next', statusOnly: mode === '--status',
-                    pair, origin, providers, maxBlocks, registrationsOnly });
+                    pair, origin, providers, maxBlocks, maxEmptyBlocks, registrationsOnly });
                 console.log(JSON.stringify({ ...result, chainId: pair.chainId, coreAddress: pair.coreAddress, pid: process.pid,
                     stream: registrationsOnly ? 'registrations' : 'nft-history', observedAt: new Date().toISOString() }));
                 if (mode !== '--follow') break;
                 retryMs = 5000;
                 await delay(result.status !== 'committed' || result.throughBlock === result.finalized ? 60000 : catchupMs);
             } catch (error) {
+                if (mode === '--follow' && !registrationsOnly && error.logRangeLimit && maxBlocks > 200) {
+                    maxBlocks = Math.max(200, Math.floor(maxBlocks / 2));
+                    console.error('RPC log range limit. Retrying the same checkpoint with ' + maxBlocks + ' blocks.');
+                    continue;
+                }
                 const retryable = error.name === 'TimeoutError' || error.message === 'fetch failed' ||
                     error.retryable === true || ['Ordinary NFT history checkpoint changed',
                         'Ordinary registration history checkpoint changed'].includes(error.message) ||

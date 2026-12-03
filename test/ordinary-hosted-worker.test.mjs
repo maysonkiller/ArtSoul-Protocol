@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ordinaryDatabaseConnection } from '../scripts/sync-ordinary-history.mjs';
 import { readRpc } from '../scripts/verify-treasury-safes.mjs';
 import config from '../scripts/ordinary-indexer/ecosystem.config.cjs';
 import check from '../scripts/ordinary-indexer/check.cjs';
+import { ordinaryHistoryRpc } from '../scripts/ordinary-indexer/history-rpc.mjs';
 
 test('PM2 resumes separate history streams for the reviewed pair using only the two public RPCs', () => {
     const [registrations, nfts] = config.apps;
@@ -18,11 +21,40 @@ test('PM2 resumes separate history streams for the reviewed pair using only the 
     for (const app of config.apps) {
         assert.equal(app.instances, 1);
         assert.ok(app.stop_exit_codes.includes(78));
-        assert.equal(app.env.ARTSOUL_ORDINARY_RPC_URL, 'https://sepolia.base.org');
         assert.equal(app.env.ARTSOUL_ORDINARY_RPC_CHECK_URL, 'https://base-sepolia-rpc.publicnode.com');
         assert.equal(app.env.ARTSOUL_ORDINARY_DATABASE_URL, undefined);
-        assert.ok(Number(app.env.ARTSOUL_ORDINARY_RANGE_BLOCKS) > 0 && Number(app.env.ARTSOUL_ORDINARY_RANGE_BLOCKS) <= 200);
     }
+    assert.equal(registrations.env.ARTSOUL_ORDINARY_RANGE_BLOCKS, '1000');
+    assert.equal(registrations.env.ARTSOUL_ORDINARY_RPC_URL, nfts.env.ARTSOUL_ORDINARY_RPC_URL);
+    assert.equal(registrations.env.ARTSOUL_ORDINARY_EMPTY_REGISTRATION_BLOCKS, '1000000');
+    assert.equal(nfts.env.ARTSOUL_ORDINARY_RANGE_BLOCKS, '50000');
+    assert.equal(nfts.env.ARTSOUL_ORDINARY_RPC_URL, 'https://base-sepolia.gateway.tenderly.co');
+});
+
+test('PM2 fork import executes the worker CLI instead of leaving a silent online process', () => {
+    const source = new URL('../scripts/sync-ordinary-history.mjs', import.meta.url);
+    const run = spawnSync(process.execPath, ['--input-type=module','-e',`await import(${JSON.stringify(source.href)})`],
+        { encoding: 'utf8', env: { ...process.env, pm_exec_path: fileURLToPath(source) } });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Usage: node scripts\/sync-ordinary-history/);
+});
+
+test('the public Base endpoint receives adjacent bounded log filters in order', async () => {
+    const origin = 'https://sepolia.base.org';
+    const pages = [];
+    const read = Object.assign(async (method,[filter]) => {
+        pages.push([method, filter.address, filter.fromBlock, filter.toBlock]);
+        return [{ blockNumber: filter.toBlock }];
+    }, { origin });
+    const filter = { fromBlock: '0x1', toBlock: '0x191', address: 'artwork' };
+    assert.deepEqual(await ordinaryHistoryRpc(origin,read)('eth_getLogs',[filter]),
+        [{ blockNumber: '0xc8' },{ blockNumber: '0x190' },{ blockNumber: '0x191' }]);
+    assert.deepEqual(pages, [['eth_getLogs','artwork','0x1','0xc8'],['eth_getLogs','artwork','0xc9','0x190'],
+        ['eth_getLogs','artwork','0x191','0x191']]);
+    assert.equal(ordinaryHistoryRpc('https://base-sepolia-rpc.publicnode.com',read),read);
+    await assert.rejects(ordinaryHistoryRpc(origin,async () => [{ blockNumber: '0x0' }])('eth_getLogs',[filter]),/invalid log subrange/);
+    const failure = Object.assign(new Error('throttled'),{ retryable: true, retryAfterMs: 120000 });
+    await assert.rejects(ordinaryHistoryRpc(origin,async () => { throw failure; })('eth_getLogs',[filter]), error => error === failure);
 });
 
 test('a configured credential file takes precedence and an invalid file cannot use an inherited database', async t => {
@@ -62,7 +94,7 @@ test('read-only RPC workers respect throttling and distinguish permanent provide
     response = Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'request rate exceeded' } });
     await assert.rejects(rpc('eth_chainId', []), { retryable: true });
     response = Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'block range too wide' } });
-    await assert.rejects(rpc('eth_getLogs', []), err => !err.retryable);
+    await assert.rejects(rpc('eth_getLogs', []), err => err.logRangeLimit === true && !err.retryable);
 });
 
 test('public readiness uses the older live observation and the same finalized hash for both streams', () => {

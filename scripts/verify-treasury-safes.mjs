@@ -193,6 +193,7 @@ export function readRpc(url) {
         if (!res.ok) {
             const error = new VerificationError('RPC HTTP failure on ' + method);
             error.retryable = [408, 425, 429, 500, 502, 503, 504].includes(res.status);
+            error.logRangeLimit = method === 'eth_getLogs' && res.status === 413;
             const after = res.headers.get('retry-after');
             if (after) {
                 const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
@@ -206,6 +207,12 @@ export function readRpc(url) {
             (body.error.code === 429 || (body.error.code === -32005 && /rate|throttl|requests per/i.test(body.error.message)))) {
             const error = new VerificationError('RPC rate limit on ' + method);
             error.retryable = true;
+            throw error;
+        }
+        if (method === 'eth_getLogs' && body?.id === 1 && body.jsonrpc === '2.0' &&
+            [-32005,-32614].includes(body.error?.code) && /block range|range.*(?:wide|limit)|limited to .*range/i.test(body.error.message)) {
+            const error = new VerificationError('RPC log range limit');
+            error.logRangeLimit = true;
             throw error;
         }
         check(body?.id === 1 && body.jsonrpc === '2.0' && body.result != null && !body.error, 'RPC read failed on ' + method);
