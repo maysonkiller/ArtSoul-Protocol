@@ -188,7 +188,7 @@ const sections = [
                 },
                 {
                     question: "What is in preparation?",
-                    answer: "ArtSoul is testing the new auction and NFT contracts on the way to a Base Sepolia rehearsal with artists and collectors. The rehearsal covers refunds and resale. The full independent security audit is planned for the end of the staged launch. Authors can already plan a collection and save the draft in their browser.",
+                    answer: "ArtSoul is testing the new auction and NFT contracts on the way to a Base Sepolia rehearsal with artists and collectors. The rehearsal covers refunds and resale. The full independent security audit is planned for the end of the staged launch. Authors can already plan a collection and save the draft in their browser. Joining a collection allowlist is free. The creator sets the NFT mint price.",
                     link: { text: "Create a collection draft", href: "/collection-builder" }
                 },
                 {
