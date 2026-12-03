@@ -38,6 +38,12 @@ BEGIN
     UPDATE artsoul_private.first_work_history_checkpoint SET checked_at=now(),complete=false;
     IF EXISTS (SELECT FROM public.ordinary_catalog_history_receipts WHERE history_block IS NOT NULL) THEN
         RAISE EXCEPTION 'Incomplete history reported as current'; END IF;
+    UPDATE artsoul_private.first_work_history_checkpoint SET complete=true;
+    INSERT INTO artsoul_private.ordinary_nft_ranges VALUES(84532,c,sale_block,parent,sale_block+1,h,sale_block+2,h,1,1,1,0);
+    INSERT INTO artsoul_private.ordinary_nft_transfers VALUES(84532,c,sale_block+2,sale_block+2,h,'0x'||repeat('c',64),0,1,now(),1,collector,creator);
+    SELECT * INTO STRICT projected FROM public.ordinary_catalog_history_receipts;
+    IF projected.history_block IS NOT NULL OR projected.bid_hash IS DISTINCT FROM bid OR projected.sale_hash IS DISTINCT FROM sale THEN
+        RAISE EXCEPTION 'later transfer failed to invalidate cached complete history or suppressed immutable receipts'; END IF;
     INSERT INTO public.artwork_moderation_visibility(chain_id,artwork_id,hidden,hidden_at) VALUES(84532,1,true,now());
     IF EXISTS (SELECT FROM public.ordinary_catalog_history_receipts) THEN RAISE EXCEPTION 'Hidden history exposed'; END IF;
 END; $$;

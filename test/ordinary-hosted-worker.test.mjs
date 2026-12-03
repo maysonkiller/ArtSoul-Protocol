@@ -11,7 +11,7 @@ import config from '../scripts/ordinary-indexer/ecosystem.config.cjs';
 import check from '../scripts/ordinary-indexer/check.cjs';
 import { ordinaryHistoryRpc } from '../scripts/ordinary-indexer/history-rpc.mjs';
 
-test('PM2 resumes separate history streams for the reviewed pair using only the two public RPCs', () => {
+test('PM2 follows one two-provider finalized head and uses a separate archive for deep NFT backfill', () => {
     const [registrations, nfts] = config.apps;
     assert.equal(config.apps.length, 2);
     assert.notEqual(registrations.name, nfts.name);
@@ -28,7 +28,9 @@ test('PM2 resumes separate history streams for the reviewed pair using only the 
     assert.equal(registrations.env.ARTSOUL_ORDINARY_RPC_URL, nfts.env.ARTSOUL_ORDINARY_RPC_URL);
     assert.equal(registrations.env.ARTSOUL_ORDINARY_EMPTY_REGISTRATION_BLOCKS, '1000000');
     assert.equal(nfts.env.ARTSOUL_ORDINARY_RANGE_BLOCKS, '50000');
-    assert.equal(nfts.env.ARTSOUL_ORDINARY_RPC_URL, 'https://base-sepolia.gateway.tenderly.co');
+    assert.equal(nfts.env.ARTSOUL_ORDINARY_RPC_URL, 'https://sepolia.base.org');
+    assert.equal(nfts.env.ARTSOUL_ORDINARY_ARCHIVE_RPC_URL, 'https://base-sepolia.gateway.tenderly.co');
+    assert.equal(registrations.env.ARTSOUL_ORDINARY_ARCHIVE_RPC_URL, undefined);
 });
 
 test('PM2 fork import executes the worker CLI instead of leaving a silent online process', () => {
@@ -37,6 +39,32 @@ test('PM2 fork import executes the worker CLI instead of leaving a silent online
         { encoding: 'utf8', env: { ...process.env, pm_exec_path: fileURLToPath(source) } });
     assert.equal(run.status, 1);
     assert.match(run.stderr, /Usage: node scripts\/sync-ordinary-history/);
+});
+
+test('only deep NFT windows read from the archive and their endpoint hash still comes from the live chain', async () => {
+    const hash = n => '0x'+n.toString(16).padStart(64,'0');
+    const from = 100;
+    const pair = { chainId:84532,coreAddress:'0x'+'1'.repeat(40),nftAddress:'0x'+'2'.repeat(40),
+        expectedCoreCodeHash:hash(1),expectedNftCodeHash:hash(2) };
+    const sampled = [];
+    let head = 70000, archiveReads = 0;
+    function live() { return async (method,params) => {
+        if (method === 'eth_chainId') return '0x14a34';
+        if (method !== 'eth_getBlockByNumber') throw new Error('ordinary live data reader');
+        const n = params[0] === 'finalized' ? head : Number(BigInt(params[0]));
+        sampled.push(n);
+        return { number:'0x'+n.toString(16),hash:hash(n) };
+    }; }
+    const archive = async () => { archiveReads++; throw new Error('deep archive data reader'); };
+    const options = { pair,origin:{fromBlock:from,previousBlockHash:hash(from-1)},maxBlocks:50000,
+        providers:[live(),live()],archiveProviders:[archive,live()] };
+    await assert.rejects(syncOrdinaryHistory(options),/deep archive data reader/);
+    assert.ok(archiveReads > 0);
+    assert.ok(sampled.includes(from+50000-1));
+    archiveReads=0; sampled.length=0; head=8500;
+    await assert.rejects(syncOrdinaryHistory(options),/ordinary live data reader/);
+    assert.equal(archiveReads,0);
+    assert.ok(sampled.includes(from+5000-1));
 });
 
 test('a lagging finalized node cannot rewind the saved registration cursor or hide a conflicting hash', async () => {
@@ -115,6 +143,47 @@ test('read-only RPC workers respect throttling and distinguish permanent provide
     await assert.rejects(rpc('eth_chainId', []), { retryable: true });
     response = Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'block range too wide' } });
     await assert.rejects(rpc('eth_getLogs', []), err => err.logRangeLimit === true && !err.retryable);
+});
+
+test('a moving live stream retains only the original shared height and age revalidated on two finalized nodes', async () => {
+    const now = new Date();
+    const past = new Date(now.getTime() - 15000);
+    const hash = n => '0x'+n.toString(16).padStart(64,'0');
+    const base = { chainId:84532, coreAddress:'0xc4b756b6e3714e4bab6e7dd4965400f390403cd2', workerObservedAt:now.toISOString(),
+        workerPid:100,stream:'registrations',status:'caught-up',throughBlock:31,blockHash:hash(31),finalized:31 };
+    const nft = { ...base,workerPid:101,stream:'nft-history',status:'behind',throughBlock:30,blockHash:hash(30) };
+    const original = { through_block:'30',through_hash:hash(30),observed_at:past };
+    let rows = [original], secondHash = hash(30);
+    const db = { query:async sql => { assert.match(sql,/JOIN artsoul_private.ordinary_registration_ranges/);
+        assert.match(sql,/JOIN artsoul_private.ordinary_nft_ranges/); assert.match(sql,/120 seconds/); return {rows}; } };
+    const rpc = (other=false) => async (method,params) => {
+        if (method === 'eth_chainId') return '0x14a34';
+        assert.equal(method,'eth_getBlockByNumber');
+        const height = params[0] === 'finalized' ? 31 : Number(BigInt(params[0]));
+        return { number:'0x'+height.toString(16),hash:height === 30 && other ? secondHash : hash(height) };
+    };
+    const both = [rpc(),rpc(true)];
+    assert.deepEqual(await check.retainCheckpoint(db,[base,nft],both),{ throughBlock:30,blockHash:hash(30),observedAt:past });
+    for (const change of [{workerPid:0},{workerObservedAt:new Date(now.getTime()-121000).toISOString()},
+        {status:'uninitialized'},{throughBlock:29},{finalized:29},{stream:'registrations'}]) {
+        assert.equal(await check.retainCheckpoint(db,[base,{...nft,...change}],both),null);
+    }
+    secondHash=hash(81);
+    await assert.rejects(check.retainCheckpoint(db,[base,nft],both),/disagree/);
+    rows=[];
+    assert.equal(await check.retainCheckpoint(db,[base,nft],both),null);
+});
+
+test('a known cursor fork invalidates as-of health before rechecking an older block', async () => {
+    const now = new Date();
+    const hash = n => '0x'+n.toString(16).padStart(64,'0');
+    const shared = { chainId:84532,coreAddress:'0xc4b756b6e3714e4bab6e7dd4965400f390403cd2',workerObservedAt:now.toISOString(),
+        workerPid:111,status:'caught-up',finalized:31,throughBlock:31,blockHash:hash(31),stream:'registrations' };
+    const nft = { ...shared,workerPid:112,stream:'nft-history',status:'behind',blockHash:hash(70) };
+    const db = {query:async () => ({rows:[{observed_at:now,through_block:30,through_hash:hash(30)}]})};
+    const providers = [() => assert.fail('known divergent cursor'),() => assert.fail('known divergent cursor')];
+    assert.equal(await check.retainCheckpoint(db,[shared,nft],providers),null);
+    assert.equal(await check.retainCheckpoint(db,[shared,{...nft,throughBlock:30}],providers),null);
 });
 
 test('public readiness uses the older live observation and the same finalized hash for both streams', () => {

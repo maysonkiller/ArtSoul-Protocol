@@ -40,7 +40,7 @@ const features = [
   '20261202125829_ordinary_public_artwork_receipts', '20261203000100_ordinary_worker_status',
   '20261203000200_ordinary_auction_receipts', '20261203000300_ordinary_catalog_visibility',
   '20261203000400_verified_empty_registration_ranges', '20261203000500_first_work_history_checkpoint',
-  '20261203000600_ordinary_catalog_token_history'
+  '20261203000600_ordinary_catalog_token_history', '20261203000700_ordinary_verified_asof_checkpoint', '20261203000800_ordinary_known_token_movement'
 ];
 // These tables deliberately accept writes only through protected RPCs.
 const rpcOnly = [
@@ -175,11 +175,11 @@ test('Data API migrations work without implicit table or sequence grants (Postgr
   });
   await t.test('only server reads can access ordinary receipt and health projections', () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
-      for (const table of ['ordinary_worker_status', 'ordinary_paid_auction_receipts','ordinary_visibility_decisions','active_ordinary_registrations','first_work_history_checkpoint']) {
+      for (const table of ['ordinary_worker_status', 'ordinary_paid_auction_receipts','ordinary_visibility_decisions','active_ordinary_registrations','first_work_history_checkpoint','ordinary_catalog_token_receipts']) {
         assert.equal(query(`SELECT has_table_privilege('${role}','artsoul_private.${table}',
           'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')`), 'f');
       }
-      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint', 'ordinary_artwork_auction_receipts','ordinary_catalog_visibility','ordinary_catalog_receipts','ordinary_catalog_history_receipts','ordinary_catalog_token_receipts']) {
+      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint', 'ordinary_artwork_auction_receipts','ordinary_catalog_visibility','ordinary_catalog_receipts','ordinary_catalog_history_receipts','ordinary_catalog_token_receipts','ordinary_catalog_token_asof']) {
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','SELECT')`), role === 'service_role' ? 't' : 'f');
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','INSERT,UPDATE,DELETE')`), 'f');
       }

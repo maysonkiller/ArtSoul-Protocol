@@ -1,10 +1,10 @@
 [Unit]
-Description=Check the finalized ArtSoul Base Sepolia history every minute
+Description=Refresh the finalized ArtSoul Base Sepolia checkpoint
 
 [Timer]
 OnBootSec=60
-OnUnitInactiveSec=60
-AccuracySec=5
+OnUnitInactiveSec=35
+AccuracySec=2
 
 [Install]
 WantedBy=timers.target

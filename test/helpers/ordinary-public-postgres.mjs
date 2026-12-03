@@ -14,6 +14,7 @@ export async function checkOrdinaryPublicReceipts(pool) {
   await pool.query(await readFile('sql/migrations/phase18_artwork_moderation_visibility.sql', 'utf8'));
   await pool.query(await readFile('sql/migrations/20261202125829_ordinary_public_artwork_receipts.sql', 'utf8'));
   await pool.query(await readFile('sql/migrations/20261203000100_ordinary_worker_status.sql', 'utf8'));
+  await pool.query(await readFile('sql/migrations/20261203000700_ordinary_verified_asof_checkpoint.sql', 'utf8'));
   const db = await pool.connect();
   const read = async () => {
     await db.query('SET LOCAL ROLE service_role');
@@ -73,7 +74,9 @@ export async function checkOrdinaryPublicReceipts(pool) {
     await workerStatus.storeObservation(db, now, observation);
     await db.query('INSERT INTO artsoul_private.ordinary_registration_ranges VALUES ($1,$2,$3,$4,$5,$6,$5,$7,1,1)',
       [...key,reg.blockNumber,previous,record.blockNumber + 1,record.blockHash,registrationHash]);
-    assert.deepEqual(await health(), [], 'an advancing cursor invalidates the previously healthy sample');
+    assert.equal((await health())[0].through_block, String(record.blockNumber), 'an advancing cursor preserves only the original jointly proven height');
+    await workerStatus.storeObservation(db, now, { ...observation, blockHash: registrationHash });
+    assert.deepEqual(await health(), [], 'the underlying ranges must agree on the hash at the observed height');
     await db.query('INSERT INTO public.artwork_moderation_visibility(chain_id,artwork_id,hidden) VALUES ($1,$2,true)', [record.chainId,reg.artworkId]);
     assert.deepEqual(await read(), []);
     await db.query('UPDATE public.artwork_moderation_visibility SET hidden=false WHERE chain_id=$1 AND artwork_id=$2', [record.chainId,reg.artworkId]);

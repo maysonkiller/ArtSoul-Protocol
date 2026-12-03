@@ -12,7 +12,7 @@ const work = { ...query, chain_id: 84532, creator: wallet(1), block_number: 1, l
   transaction_hash: hash(1), auction_id: '3', token_id: '7', first_collector: wallet(2), price_wei: '1000',
   sale_hash: hash(2), sale_block: 2, sale_log: 3, mint_log: 2, mint_time: time, metadata_uri_hex: '00', catalog_title: null,
   ...Object.fromEntries(['open_hash','open_block','open_log','open_time','start_wei','duration_seconds','close_log','payment_deadline'].map(key => [key, null])),
-  token_owner: wallet(4), token_through_block: 15, token_through_hash: hash(15), token_moved: true,
+  token_owner: wallet(4), token_through_block: 15, token_through_hash: hash(15), token_moved: true, transfer_pending: false,
   token_last_block: 4, token_last_log: 3 };
 const movements = [
   { block_number: 3, log_index: 2, transaction_hash: hash(3), block_time: time, from_wallet: wallet(2), to_wallet: wallet(3), resale_wei: null },
@@ -42,7 +42,7 @@ async function get(handler) {
 
 test('a later owner, gift and paid resale appear consistently without claiming general auction history', async t => {
   setup(t, (view, fields) => {
-    assert.equal(view, 'ordinary_catalog_token_receipts');
+    assert.equal(view, 'ordinary_catalog_token_asof');
     return [{ ...work, ...(fields.includes('token_movements') && { token_movements: movements }) }];
   });
   const card = (await get(artworks)).body.data[0];
@@ -64,7 +64,7 @@ test('a later owner, gift and paid resale appear consistently without claiming g
 test('a stale observation or missing optional projection keeps independently verified receipts', async t => {
   let missing = false, hidden = false;
   setup(t, (view, fields) => {
-    if (missing && view === 'ordinary_catalog_token_receipts') return Response.json({ code: 'PGRST205' }, { status: 404 });
+    if (missing && view === 'ordinary_catalog_token_asof') return Response.json({ code: 'PGRST205' }, { status: 404 });
     if (missing) assert.equal(view, 'ordinary_catalog_receipts');
     return hidden ? [] : [{ ...work, ...noCoverage, ...(fields.includes('token_movements') && { token_movements: [] }) }];
   });
@@ -77,6 +77,26 @@ test('a stale observation or missing optional projection keeps independently ver
   }
   hidden = true;
   assert.equal((await get(provenance)).code, 404);
+});
+
+test('a later known transfer preserves past events and withholds the current owner until verified', async t => {
+  let atMint = false;
+  setup(t, (_view, fields) => [{ ...work, transfer_pending: true,
+    ...(atMint && { token_owner: wallet(2), token_last_block: 2, token_last_log: 2 }),
+    ...(fields.includes('token_movements') && { token_movements: atMint ? [] : movements }) }]);
+  for (const mintOnly of [false, true]) {
+    atMint = mintOnly;
+    const card = (await get(artworks)).body.data[0];
+    assert.equal(card.current_owner_address, null);
+    assert.equal(card.auction_winner_address, wallet(2));
+    const { code, body } = await get(provenance);
+    assert.equal(code, 200);
+    assert.equal(body.roles.current_owner_address, null);
+    assert.equal(body.complete, false);
+    assert.equal(body.token_verified_through.block_number, 15);
+    assert.deepEqual(body.truncated_sources, ['lifecycle','transfers']);
+    assert.equal(body.events.filter(e => e.type === 'nft_transferred').length, atMint ? 0 : 2);
+  }
 });
 
 test('a discontinuity is rejected; capped movements never certify complete ownership history', async t => {

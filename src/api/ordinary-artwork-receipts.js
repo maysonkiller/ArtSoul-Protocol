@@ -54,7 +54,8 @@ const auctionFields = ['open_hash', 'open_block', 'open_log', 'open_time', 'star
 const tokenFields = ['token_owner', 'token_last_block', 'token_last_log', 'token_through_block', 'token_through_hash'];
 
 function validateTokenHistory(row, movements) {
-  if (typeof row.token_moved !== 'boolean') throw unavailable();
+  if (typeof row.token_moved !== 'boolean' || typeof row.transfer_pending !== 'boolean' ||
+      (row.transfer_pending && (!row.token_moved || !row.token_owner || row.history_block))) throw unavailable();
   if (tokenFields.every(key => row[key] === null)) {
     if (movements && (!Array.isArray(row.token_movements) || row.token_movements.length)) throw unavailable();
     return;
@@ -64,7 +65,7 @@ function validateTokenHistory(row, movements) {
       ![lastBlock, lastLog, row.token_through_block].every(index) || lastBlock < row.sale_block ||
       lastBlock > row.token_through_block || (lastBlock === row.sale_block && lastLog < row.mint_log)) throw unavailable();
   const moved = lastBlock !== row.sale_block || lastLog !== row.mint_log;
-  if (moved !== row.token_moved || (!moved && row.token_owner !== row.first_collector)) throw unavailable();
+  if ((!row.transfer_pending && moved !== row.token_moved) || (!moved && row.token_owner !== row.first_collector)) throw unavailable();
   if (row.history_block === row.token_through_block && row.history_hash !== row.token_through_hash) throw unavailable();
   if (!movements) return;
   if (!Array.isArray(row.token_movements) || row.token_movements.length > 201) throw unavailable();
@@ -81,6 +82,7 @@ function validateTokenHistory(row, movements) {
 }
 
 export function receiptOwnership(work) {
+  if (work.transfer_pending) return null;
   if (work.token_owner && (work.token_moved || !work.history_block || work.token_through_block > work.history_block)) {
     return { address: work.token_owner, block: work.token_through_block };
   }
@@ -95,14 +97,14 @@ async function readRows({ chain, core, nft }, filters, limit, count = false, auc
     const activeCatalog = process.env.ARTSOUL_ACTIVE_ORDINARY_CATALOG === 'true';
     const history = activeCatalog && process.env.ARTSOUL_ORDINARY_HISTORY_CHECKPOINT_ENABLED === 'true';
     const tokenHistory = activeCatalog && !omitTokenView && process.env.ARTSOUL_ORDINARY_TOKEN_HISTORY_ENABLED === 'true';
-    const view = tokenHistory ? 'ordinary_catalog_token_receipts' : history ? 'ordinary_catalog_history_receipts' : activeCatalog ? 'ordinary_catalog_receipts'
+    const view = tokenHistory ? 'ordinary_catalog_token_asof' : history ? 'ordinary_catalog_history_receipts' : activeCatalog ? 'ordinary_catalog_receipts'
       : auctionEvents ? 'ordinary_artwork_auction_receipts' : 'ordinary_artwork_receipts';
     const withAuction = auctionEvents || history;
     const fields = withAuction ? select + ',open_hash,open_block,open_log,open_time,start_wei::text,duration_seconds,close_log,payment_deadline' : select;
     const response = await supabaseRest(view + '?' + new URLSearchParams({
       select: fields + (activeCatalog ? ',metadata_uri_hex,catalog_title' : '') +
         (history ? ',bid_hash,bid_block,bid_log,extended_log,bid_time,new_deadline,history_block,history_hash,history_time' : '') +
-        (tokenHistory ? ',token_moved,' + tokenFields.join(',') + (movements ? ',token_movements' : '') : ''),
+        (tokenHistory ? ',transfer_pending,token_moved,' + tokenFields.join(',') + (movements ? ',token_movements' : '') : ''),
       chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
       ...filters, limit
     }), count ? { headers: { Prefer: activeCatalog ? 'count=exact' : 'count=estimated' }, includeContentRange: true } : {}).catch(error => {

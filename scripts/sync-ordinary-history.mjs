@@ -63,7 +63,7 @@ async function readSnapshot(pool, pair, read) {
     }
 }
 
-export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = false, pair, origin, providers, maxBlocks, maxEmptyBlocks = maxBlocks, registrationsOnly = false }) {
+export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = false, pair, origin, providers, archiveProviders, maxBlocks, maxEmptyBlocks = maxBlocks, registrationsOnly = false }) {
     if (pair.chainId !== 84532 || !Number.isSafeInteger(origin.fromBlock) || origin.fromBlock < 1 ||
         !hash(origin.previousBlockHash) || !Number.isSafeInteger(maxBlocks) || maxBlocks < 1 || maxBlocks > 50000) {
         throw new InputError('Supply a Base Sepolia pair, a reviewed origin block and predecessor hash, and a bounded range.');
@@ -98,7 +98,10 @@ export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = 
         return { status, throughBlock: uninitialized ? null : next.fromBlock - 1, blocksBehind, finalized,
             blockHash: uninitialized ? null : next.previousBlockHash };
     }
-    const blockNumber = Math.min(next.fromBlock + maxBlocks - 1, finalized);
+    // Archive nodes can lag the finalized tip. Reserve their wide log windows for deep backfill.
+    const deepHistory = !registrationsOnly && archiveProviders && finalized - next.fromBlock >= maxBlocks + 10000;
+    const rangeLimit = !registrationsOnly && archiveProviders && !deepHistory ? Math.min(5000, maxBlocks) : maxBlocks;
+    const blockNumber = Math.min(next.fromBlock + rangeLimit - 1, finalized);
     if (next.fromBlock > blockNumber) {
         if (common.hash.toLowerCase() !== next.previousBlockHash) throw new Error('Ordinary finalized head differs from the checkpoint');
         return { status: next.fromBlock === origin.fromBlock ? 'awaiting-first-range' : 'caught-up', throughBlock: finalized, blockHash: common.hash };
@@ -135,19 +138,21 @@ export async function syncOrdinaryHistory({ pool, preview = false, statusOnly = 
             workCountBefore: batch.workCountBefore, workCountAfter: batch.workCountAfter, registrations: batch.registrations.length };
     }
     const tag = toQuantity(blockNumber);
+    const historyProviders = deepHistory ? archiveProviders : providers;
+    requireIndependentProviders(historyProviders);
     const endpoint = blockNumber === finalized ? common : await providers[0]('eth_getBlockByNumber', [tag, false]);
     if (endpoint?.number !== tag || !hash(endpoint.hash)) throw new Error('Invalid ordinary range endpoint');
-    const batch = await checkOrdinaryTransferRange(pair, { ...next, maxBlocks, blockNumber, blockHash: endpoint.hash, reviewResales: true }, providers);
+    const batch = await checkOrdinaryTransferRange(pair, { ...next, maxBlocks: rangeLimit, blockNumber, blockHash: endpoint.hash, reviewResales: true }, historyProviders);
     if (next.supply !== batch.mintCoverage.before) throw new Error('Ordinary NFT supply differs from the retained checkpoint');
     const sales = [];
     for (const event of batch.events) {
         if (event.eventData.from !== ZeroAddress) continue;
         sales.push(await verifyPairReading(pair, { tokenId: event.eventData.tokenId, transactionHash: event.transactionHash,
-            blockNumber: event.blockNumber, blockHash: event.blockHash }, providers, readOrdinarySettlement));
+            blockNumber: event.blockNumber, blockHash: event.blockHash }, historyProviders, readOrdinarySettlement));
     }
     const resales = [];
     for (const purchase of batch.purchases) {
-        resales.push(await verifyPairReading(pair, purchase, providers, readOrdinaryResalePurchase));
+        resales.push(await verifyPairReading(pair, purchase, historyProviders, readOrdinaryResalePurchase));
     }
     const persist = pool && !preview;
     if (persist) await commitOrdinaryHistory(pool, pair, origin, batch, sales, resales);
@@ -173,6 +178,8 @@ if (entryFile && import.meta.url === pathToFileURL(entryFile).href) {
         const urls = [process.env.ARTSOUL_ORDINARY_RPC_URL, process.env.ARTSOUL_ORDINARY_RPC_CHECK_URL];
         if (!urls.every(Boolean)) throw new InputError('Configure both independent ordinary RPC endpoints.');
         const providers = urls.map(url => ordinaryHistoryRpc(url));
+        const archiveProviders = process.env.ARTSOUL_ORDINARY_ARCHIVE_RPC_URL
+            ? [ordinaryHistoryRpc(process.env.ARTSOUL_ORDINARY_ARCHIVE_RPC_URL), providers[1]] : undefined;
         const origin = { fromBlock: Number(start), previousBlockHash: predecessor.toLowerCase() };
         let maxBlocks = Number(process.env.ARTSOUL_ORDINARY_RANGE_BLOCKS ?? 200);
         const maxEmptyBlocks = Number(process.env.ARTSOUL_ORDINARY_EMPTY_REGISTRATION_BLOCKS ?? maxBlocks);
@@ -188,12 +195,13 @@ if (entryFile && import.meta.url === pathToFileURL(entryFile).href) {
         for (;;) {
             try {
                 const result = await syncOrdinaryHistory({ pool, preview: mode === '--preview-next', statusOnly: mode === '--status',
-                    pair, origin, providers, maxBlocks, maxEmptyBlocks, registrationsOnly });
+                    pair, origin, providers, archiveProviders, maxBlocks, maxEmptyBlocks, registrationsOnly });
                 console.log(JSON.stringify({ ...result, chainId: pair.chainId, coreAddress: pair.coreAddress, pid: process.pid,
                     stream: registrationsOnly ? 'registrations' : 'nft-history', observedAt: new Date().toISOString() }));
                 if (mode !== '--follow') break;
                 retryMs = 5000;
-                await delay(result.status !== 'committed' || result.throughBlock === result.finalized ? 60000 : catchupMs);
+                // Sample both streams on the same UTC minute when following the tip.
+                await delay(result.status !== 'committed' || result.throughBlock === result.finalized ? 60000 - Date.now() % 60000 : catchupMs);
             } catch (error) {
                 if (mode === '--follow' && !registrationsOnly && error.logRangeLimit && maxBlocks > 200) {
                     maxBlocks = Math.max(200, Math.floor(maxBlocks / 2));

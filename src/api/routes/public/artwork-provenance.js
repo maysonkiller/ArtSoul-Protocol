@@ -244,7 +244,7 @@ function receiptTimelineResponse(work) {
   }
   const complete = Boolean(work.history_block && !work.token_moved);
   const owner = receiptOwnership(work);
-  const transfersComplete = work.token_owner && Array.isArray(work.token_movements) && work.token_movements.length <= MAX_ROWS_PER_SOURCE;
+  const transfersComplete = work.token_owner && !work.transfer_pending && Array.isArray(work.token_movements) && work.token_movements.length <= MAX_ROWS_PER_SOURCE;
   return { statusCode: 200, body: { success: true, source: 'ordinary_artwork_receipts', chain_id: work.chain_id,
     artwork_id: work.artwork_id, core_address: work.core_address, nft_address: work.nft_address,
     roles: { creator_address: work.creator, first_collector_address: work.first_collector,

@@ -4,13 +4,18 @@ const issuer = require('../../docs/testnet/ordinary-auction-1-settlement.json');
 
 // Each check uses the same release and read-only database snapshots. Readiness
 // also needs a fresh observation produced by the PID that PM2 is running.
-function currentObservation(checkpoint, observation, pid, now = Date.now()) {
+function activeObservation(checkpoint, observation, pid, now = Date.now()) {
     const age = now - Date.parse(observation?.observedAt);
-    return checkpoint.status === 'caught-up' && Number.isSafeInteger(pid) && pid > 0 && observation?.pid === pid &&
+    return ['caught-up','behind','awaiting-finality'].includes(checkpoint.status) && Number.isSafeInteger(pid) && pid > 0 && observation?.pid === pid &&
         observation.stream === checkpoint.stream && observation.chainId === checkpoint.chainId &&
-        observation.coreAddress === checkpoint.coreAddress && ['committed', 'caught-up'].includes(observation.status) &&
+        observation.coreAddress === checkpoint.coreAddress && ['committed', 'caught-up', 'awaiting-finality'].includes(observation.status) &&
         observation.throughBlock === checkpoint.throughBlock && observation.blockHash === checkpoint.blockHash &&
         Number.isFinite(age) && age >= 0 && age <= 120000;
+}
+
+function currentObservation(checkpoint, observation, pid, now = Date.now()) {
+    return checkpoint.status === 'caught-up' && observation?.status !== 'awaiting-finality' &&
+        activeObservation(checkpoint, observation, pid, now);
 }
 
 function pm2Output(args) {
@@ -43,7 +48,7 @@ function inspect(mode) {
                 }
             }
             checkpoint.ready = currentObservation(checkpoint, observation, pid);
-            if (checkpoint.ready) {
+            if (activeObservation(checkpoint, observation, pid)) {
                 checkpoint.workerObservedAt = observation.observedAt;
                 checkpoint.workerPid = pid;
             }
@@ -53,7 +58,12 @@ function inspect(mode) {
         checkpoints.push(checkpoint);
     }
     if (mode === '--ready' && checkpoints.length === apps.length) {
-        checkpoints.forEach((c, i) => { if (c.ready && c.workerPid !== Number(pm2Output(['pid', apps[i].name]))) c.ready = false; });
+        checkpoints.forEach((c, i) => {
+            if (c.workerPid !== Number(pm2Output(['pid', apps[i].name]))) {
+                c.ready = false;
+                delete c.workerPid;
+            }
+        });
     }
     return checkpoints;
 }
@@ -79,20 +89,55 @@ async function storeObservation(db, checkedAt, observation) {
         [issuer.chainId, issuer.coreAddress, checkedAt, observation?.observedAt ?? null, observation?.throughBlock ?? null, observation?.blockHash ?? null]);
 }
 
+async function retainCheckpoint(db, checkpoints, providers) {
+    const { finalizedBlock, confirmFinalizedBlock, requireIndependentProviders } = await import('../verify-treasury-safes.mjs');
+    const now = Date.now();
+    if (checkpoints.length !== 2 || !['registrations','nft-history'].every(stream => checkpoints.some(c => c.stream === stream &&
+        c.chainId === issuer.chainId && c.coreAddress === issuer.coreAddress && c.workerPid > 0 &&
+        ['caught-up','behind','awaiting-finality'].includes(c.status) && Date.parse(c.workerObservedAt) <= now &&
+        now - Date.parse(c.workerObservedAt) <= 120000))) return null;
+    const [first,second] = checkpoints;
+    if (first.throughBlock === second.throughBlock && first.blockHash !== second.blockHash) return null;
+    const { rows: [prior] } = await db.query(`SELECT h.observed_at,h.through_block,h.through_hash
+        FROM artsoul_private.ordinary_worker_status h
+        JOIN artsoul_private.ordinary_registration_ranges r USING(chain_id,core_address,through_block,through_hash)
+        JOIN artsoul_private.ordinary_nft_ranges n USING(chain_id,core_address,through_block,through_hash)
+        WHERE h.chain_id=$1 AND h.core_address=$2 AND h.observed_at BETWEEN statement_timestamp()-interval '120 seconds' AND statement_timestamp()
+        LIMIT 1`, [issuer.chainId,issuer.coreAddress]);
+    if (!prior) return null;
+    const block = Number(prior.through_block);
+    if (!Number.isSafeInteger(block) || block < 1 || checkpoints.some(c => !Number.isSafeInteger(c.throughBlock) ||
+        !Number.isSafeInteger(c.finalized) || c.throughBlock < block || c.finalized < block ||
+        (c.throughBlock === block && c.blockHash !== prior.through_hash))) return null;
+    requireIndependentProviders(providers);
+    const checkpoint = { number: '0x'+block.toString(16), hash: prior.through_hash };
+    await Promise.all(providers.map(async rpc => confirmFinalizedBlock(rpc,await finalizedBlock(issuer.chainId,rpc),checkpoint)));
+    return { observedAt: prior.observed_at, throughBlock: block, blockHash: prior.through_hash };
+}
+
 async function run(mode) {
     if (!['--ready', '--publish-ready'].includes(mode)) { inspect(mode); return; }
     const checkedAt = new Date();
-    let result;
-    try { result = commonCheckpoint(inspect('--ready')); }
+    let result, checkpoints = [];
+    try { checkpoints = inspect('--ready'); result = commonCheckpoint(checkpoints); }
     finally {
         if (mode === '--publish-ready') {
             const { ordinaryDatabaseConnection } = await import('../sync-ordinary-history.mjs');
             const connectionString = await ordinaryDatabaseConnection({ ...process.env, ...apps[0].env });
             const db = new (require('pg').Pool)({ connectionString, max: 1, connectionTimeoutMillis: 10000, statement_timeout: 10000 });
-            try { await storeObservation(db, checkedAt, result); } finally { await db.end(); }
+            try {
+                if (!result) {
+                    const { readRpc } = await import('../verify-treasury-safes.mjs');
+                    const env = apps[0].env;
+                    result = await retainCheckpoint(db,checkpoints,[env.ARTSOUL_ORDINARY_RPC_URL,env.ARTSOUL_ORDINARY_RPC_CHECK_URL].map(readRpc));
+                }
+            } finally {
+                try { await storeObservation(db, checkedAt, result); } finally { await db.end(); }
+            }
         }
     }
     if (!result) process.exitCode = 1;
+    else if (mode === '--publish-ready') process.exitCode = 0;
 }
 
 if (require.main === module) {
@@ -108,4 +153,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { currentObservation, commonCheckpoint, storeObservation };
+module.exports = { currentObservation, commonCheckpoint, retainCheckpoint, storeObservation };
