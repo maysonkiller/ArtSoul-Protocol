@@ -1,6 +1,6 @@
 import { parseUserEthAmount } from '../auction/eth-amount.js';
 
-async function selectedWallet(provider, wallet) {
+export async function selectedWallet(provider, wallet) {
     if (!provider?.request || !/^0x[0-9a-f]{40}$/i.test(wallet) || /^0x0{40}$/i.test(wallet)) {
         throw new Error('Connect your wallet to check its auction credit.');
     }

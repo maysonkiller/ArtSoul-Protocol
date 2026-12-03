@@ -519,6 +519,71 @@ describe("ArtSoul V4.1 protocol", function () {
       expect(await core.pendingWithdrawals(bidderAddress)).to.equal(0n);
     });
 
+    it("withdraws a historical profile credit to the original creditor after the active issuer changes", async function () {
+      const assert = require('node:assert/strict');
+      const { archivedCore, readArchivedCredit, requestArchivedWithdrawal, archivedWithdrawalStatus } =
+        await import('../src/features/profile/archived-credit.js');
+      assert.equal(network.name, 'hardhat');
+      const snapshot = await network.provider.send('evm_snapshot');
+      try {
+        const [artist, bidder, next] = await getSigners(), wallet = (await bidder.getAddress()).toLowerCase();
+        const template = await deployContract('ArtSoulCore', artist, ['0xf061f70503c37cf2196a28f4785e524d0fb32538',
+          '0xbd17c875962a3cd34f10405234527a41a90a682b', await artist.getAddress()]);
+        // The constructor recreates the two deployed immutable values. Restore its original Solidity metadata
+        // from the two-provider observation at finalized block 66,672,224. A different executable fails the pin.
+        const runtime = await network.provider.send('eth_getCode', [await template.getAddress(), 'latest']);
+        const metadata = 'a26469706673582212201f410570eed4ecb8a2cf785c7d0601cc6c1539fc823ef0df74767aba906acc4464736f6c63430008180033';
+        const historic = runtime.slice(0, -4 - 2 * parseInt(runtime.slice(-4),16)) + metadata;
+        await network.provider.send('hardhat_setCode', [archivedCore, historic]);
+        const core = template.attach(archivedCore);
+        await registerArtwork(core, artist);
+        await createAuction(core, artist);
+        const deposit = expectedDeposit(ONE_ETH), higher = expectedNextBid(ONE_ETH);
+        await mine(core.connect(bidder).placeBid(1, ONE_ETH, { value: deposit }));
+        await mine(core.connect(next).placeBid(1, higher, { value: expectedDeposit(higher) }));
+
+        let sends = 0, pending = false, recipient = wallet;
+        const localChain = await network.provider.send('eth_chainId');
+        const provider = { request: async ({ method, params = [] }) => {
+          if (method === 'eth_accounts') return [wallet];
+          if (method === 'eth_chainId') return '0x14a34';
+          if (method === 'eth_sendTransaction') {
+            const [tx] = params;
+            assert.deepEqual([tx.from,tx.to,tx.chainId,tx.value,tx.data], [wallet,archivedCore,'0x14a34','0x0','0x3ccfd60b']);
+            sends++;
+            return network.provider.send(method, [{ ...tx, chainId: localChain }]);
+          }
+          if (method === 'eth_getTransactionByHash') return { ...await network.provider.send(method,params), chainId: '0x14a34' };
+          if (method === 'eth_getTransactionReceipt') return pending ? null : { ...await network.provider.send(method,params), from: recipient };
+          if (method === 'eth_getTransactionCount' && params[1] === 'finalized' && pending) return '0x0';
+          return network.provider.send(method, params);
+        } };
+        const quote = await readArchivedCredit(provider, wallet);
+        assert.equal(quote.expectedCreditWei, deposit.toString());
+        await assert.rejects(requestArchivedWithdrawal(provider, wallet, { ...quote, expectedCoreAddress: await template.getAddress() }, () => true));
+        await assert.rejects(requestArchivedWithdrawal(provider, wallet, { ...quote, expectedCreditWei: '1' }, () => true));
+        await assert.rejects(requestArchivedWithdrawal(provider, wallet, quote, () => false));
+        assert.equal(sends, 0);
+        const before = await ethBalance(wallet);
+        const submitted = await requestArchivedWithdrawal(provider, wallet, quote, () => true);
+        pending = true;
+        assert.equal(await archivedWithdrawalStatus(provider, wallet, submitted), 'pending');
+        pending = false;
+        recipient = await next.getAddress();
+        await assert.rejects(archivedWithdrawalStatus(provider, wallet, submitted), /does not match/);
+        recipient = wallet;
+        assert.equal(await archivedWithdrawalStatus(provider, wallet, submitted), 'confirmed');
+        const receipt = await network.provider.send('eth_getTransactionReceipt', [submitted.hash]);
+        assert.equal(receipt.logs.length, 0);
+        assert.equal(await ethBalance(wallet), before + deposit - BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice));
+        assert.equal((await readArchivedCredit(provider, wallet)).expectedCreditWei, '0');
+        await assert.rejects(requestArchivedWithdrawal(provider, wallet, quote, () => true));
+        assert.equal(sends, 1);
+        await network.provider.send('hardhat_setCode', [archivedCore, '0x00']);
+        await assert.rejects(readArchivedCredit(provider, wallet), /could not be verified/);
+      } finally { await network.provider.send('evm_revert', [snapshot]); }
+    });
+
     it("keeps withdrawal protected against reentrancy", async function () {
       const { core, artist, bidder2 } = await deployProtocol();
 

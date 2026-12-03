@@ -12,6 +12,12 @@ The December 2, 2026 checks below used the ordinary public website and read-only
 | Launch a collection | The publicly served builder displayed “Local draft / Unpublished” and “Publish unavailable.” It supports planning first-work and edition auctions. A creator can save a draft locally. | Publish each offered format from the website on Base Sepolia. Confirm the phase terms, payment, issuance and collectible on the public buyer and owner views. [Collection implementation and receipt checks](../canon/CHANGELOG_2026-09-20_COLLECTION_LAUNCH.md) |
 | Use a free allowlist or buy a reserved mint place | Draft terms distinguish a free allowlist from a paid place. A paid place has a published mint price, an escrow and one optional resale window. The draft screen does not issue a place. | For each advertised option, use its deployed testnet configuration. Verify redemption by an eligible buyer. For a paid place also verify the purchase, resale, refund and expiry paths against the published terms. |
 
+### Earlier auction withdrawals
+
+The candidate website keeps earlier Base Sepolia credits in **Profile → Activity → Earlier auctions**. With the prototype as the only publishing contract, the earlier credit card appears directly. Its read and withdrawal always target `0x43368f7e2d5f11f4b7e11928d66d3f4a5a4e4cef`. The selection is available to the connected creditor on their own profile and a pending withdrawal can be checked again after a reload.
+
+On December 3, the public Base and PublicNode RPCs agreed on the runtime hash `0xa5409acf771b939445714ede5c8aeeb6db4567a5c759beec807f17f83f874d8b` and the NFT binding at finalized block `66672224` (`0xaab562e9c372ec914097ce16f27323ce1f073d61c7f0ffbce39f62f56ebfadf4`). A local EVM replay using the exact runtime checked an outbid creditor's payment and gas-adjusted balance. This Core pays the calling wallet's entire credit and emits no withdrawal event. The website verifies its runtime, direct wallet call and successful canonical receipt. A receipt that cannot be attributed to that call remains unverified. Hosted wallet acceptance is still outstanding. [Earlier withdrawal implementation](../../contracts/ArtSoulCore.sol)
+
 On the same release, check the following visitor actions before advertising them:
 
 | Action | Acceptance evidence |

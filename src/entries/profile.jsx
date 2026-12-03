@@ -8,7 +8,7 @@ import { decodeAvatar } from '../features/artwork/decoded-image.js';
 import { isWalletStateSettled, resolveProfileOwnership } from '../features/profile/profile-ownership.js';
 import { EmailConnection } from '../features/profile/email-connection.jsx';
 import { GenesisStatus } from '../features/profile/genesis-status.jsx';
-import { OrdinaryCredit } from '../features/profile/ordinary-credit.jsx';
+import { ProfileAuctionCredit } from '../features/profile/ordinary-credit.jsx';
 import { VerificationMark } from '../ui/components/verification-mark.jsx';
 import { IdentityApplication, VerifiedCollections } from '../features/profile/identity-application.jsx';
 import { SavedList, useSavedEnabled } from '../features/saved/saved-list.jsx';
@@ -2068,7 +2068,7 @@ const { useState, useEffect, useRef } = React;
                         {/* Gallery Content */}
                         {selectedGallery === 'sold' && isOwnProfile && walletStateSettled && connectedWalletAddress &&
                             connectedWalletAddress.toLowerCase() === profile?.wallet_address?.toLowerCase() &&
-                            <OrdinaryCredit key={connectedWalletAddress.toLowerCase()} wallet={connectedWalletAddress} />}
+                            <ProfileAuctionCredit key={connectedWalletAddress.toLowerCase()} wallet={connectedWalletAddress} />}
                         {selectedGallery === 'wallet-nfts' ? (isOwnProfile && walletNftsEnabled && <WalletNfts key={profile.wallet_address} wallet={profile.wallet_address} />) : selectedGallery === 'saved' ? (isOwnProfile && savedEnabled && <SavedList key={profile.wallet_address} wallet={profile.wallet_address} />) : (
                         <div className="profile-gallery-panel p-6">
                             <div className="flex items-center justify-between mb-6">
