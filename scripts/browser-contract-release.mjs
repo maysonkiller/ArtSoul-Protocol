@@ -12,6 +12,18 @@ export function browserContractRelease(original, release = 'prototype') {
 
 export function buildBrowserContractRelease(original, env) {
     const release = env.ARTSOUL_BROWSER_ISSUER ?? 'prototype';
+    if (env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'local/artist-candidate') {
+        if (release !== 'ordinary' || env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED !== 'true' ||
+                env.ARTSOUL_ORDINARY_STATUS_ENABLED !== 'true') {
+            throw new Error('The guest preview requires the reviewed issuer, receipt index and indexer status.');
+        }
+        const project = env.ARTSOUL_GUEST_SUPABASE_PROJECT_REF;
+        const origin = 'https://' + project + '.supabase.co';
+        if (!/^[a-z0-9]{20}$/.test(project ?? '') || env.SUPABASE_URL?.replace(/\/$/, '') !== origin ||
+                (env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '') !== origin)) {
+            throw new Error('The guest preview must use the dedicated Supabase project selected for this branch.');
+        }
+    }
     if (release === 'ordinary' && (env.ARTSOUL_CORE_ADDRESS_BASE_SEPOLIA?.toLowerCase() !== rehearsalCore.toLowerCase() ||
             env.ARTSOUL_NFT_ADDRESS_BASE_SEPOLIA?.toLowerCase() !== rehearsalNft.toLowerCase())) {
         throw new Error('The publication API and browser build must select the same reviewed Base Sepolia contracts.');

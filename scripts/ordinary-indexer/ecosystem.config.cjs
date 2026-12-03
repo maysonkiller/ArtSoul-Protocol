@@ -18,7 +18,7 @@ const worker = {
         ARTSOUL_ORDINARY_DATABASE_FILE: '/etc/artsoul/ordinary-base-sepolia/database-url',
         ARTSOUL_ORDINARY_RPC_URL: 'https://sepolia.base.org',
         ARTSOUL_ORDINARY_RPC_CHECK_URL: 'https://base-sepolia-rpc.publicnode.com',
-        ARTSOUL_ORDINARY_RANGE_BLOCKS: '500',
+        ARTSOUL_ORDINARY_RANGE_BLOCKS: '200',
         ARTSOUL_ORDINARY_CATCHUP_DELAY_MS: '10000'
     }
 };

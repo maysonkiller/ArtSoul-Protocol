@@ -21,7 +21,7 @@ test('PM2 resumes separate history streams for the reviewed pair using only the 
         assert.equal(app.env.ARTSOUL_ORDINARY_RPC_URL, 'https://sepolia.base.org');
         assert.equal(app.env.ARTSOUL_ORDINARY_RPC_CHECK_URL, 'https://base-sepolia-rpc.publicnode.com');
         assert.equal(app.env.ARTSOUL_ORDINARY_DATABASE_URL, undefined);
-        assert.ok(Number(app.env.ARTSOUL_ORDINARY_RANGE_BLOCKS) <= 1000);
+        assert.ok(Number(app.env.ARTSOUL_ORDINARY_RANGE_BLOCKS) > 0 && Number(app.env.ARTSOUL_ORDINARY_RANGE_BLOCKS) <= 200);
     }
 });
 

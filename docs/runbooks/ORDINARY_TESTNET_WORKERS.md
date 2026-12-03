@@ -37,7 +37,7 @@ pm2 logs artsoul-ordinary-nfts --out --lines 2 --nostream --raw
 node scripts/ordinary-indexer/check.cjs --ready
 ```
 
-Each stream uses one database connection, batches at most 500 blocks, spaces its requests to each RPC and waits ten seconds between catch-up batches. Once caught up, it checks once per minute. Documented HTTP throttling honors Retry-After. Temporary transport failures back off. An invalid origin, a missing credential or contradictory evidence stops that process with exit 78. PM2 leaves it stopped for inspection. Regular process crashes can restart and resume at the last committed range.
+Each stream uses one database connection, batches at most 200 blocks, spaces its requests to each RPC and waits ten seconds between catch-up batches. Once caught up, it checks once per minute. Documented HTTP throttling honors Retry-After. Temporary transport failures back off. An invalid origin, a missing credential or contradictory evidence stops that process with exit 78. PM2 leaves it stopped for inspection. Regular process crashes can restart and resume at the last committed range.
 
 Readiness requires a caught-up cursor and a successful observation made in the preceding 120 seconds by the PID currently running that stream. Its hash and height must agree with the database read. A new process, a stale log or an old success from a reused name cannot pass the check. The command exits unsuccessfully until both streams meet these conditions. PM2's restart, stop and single-process selection apply only to the named configuration. [PM2 configuration](https://pm2.keymetrics.io/docs/usage/application-declaration/) · [PM2 restart policies](https://pm2.keymetrics.io/docs/usage/restart-strategies/)
 
@@ -50,6 +50,13 @@ pm2 stop scripts/ordinary-indexer/ecosystem.config.cjs
 Stopping both processes preserves all committed evidence. A subsequent start resumes both original cursors. Persist the intended PM2 startup list only after checking that its other services are in their expected state.
 
 ## Publish the worker observation to the test website
+
+The guest showcase on `local/artist-candidate` needs a dedicated database. The shared rehearsal schema serves a different release. In Vercel, assign overrides to **Preview** and select that exact branch for every setting below. Check the branch and target in the settings metadata before rebuilding.
+
+- Set `ARTSOUL_BROWSER_ISSUER=ordinary`, both reviewed Base Sepolia address pins, and `ARTSOUL_ORDINARY_RECEIPTS_ENABLED=true` and `ARTSOUL_ORDINARY_STATUS_ENABLED=true`.
+- Set `ARTSOUL_GUEST_SUPABASE_PROJECT_REF` to the dedicated project's ref. Point both `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` at its API origin. The guest branch build checks these settings before emitting the browser configuration.
+- Override `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_ANON_KEY` with that project's own credentials in Vercel. If an alias such as `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `SUPABASE_SERVICE_KEY` is configured, scope it to the same project and branch. Check the assignments by name only. The build compares origins and cannot establish the provenance of a secret.
+- Verify the five checks with `node scripts/check-public-pilot-routing.mjs https://YOUR-PREVIEW-HOST --discovery` and confirm Share opens the qualified work in a clean browser.
 
 The host and the preview's server-side Supabase reader must use the same test database. Install the [worker status migration](../../sql/migrations/20261203000100_ordinary_worker_status.sql) there after the ordinary indexer migrations above. The dedicated host login needs SELECT, INSERT and UPDATE on the single private observation table, with access to its row under RLS. The API service role can only SELECT the projected view. Keep the PostgreSQL credential on the worker.
 
