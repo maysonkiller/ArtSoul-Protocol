@@ -10,7 +10,7 @@ The December 2, 2026 checks below used the ordinary public website and read-only
 | Publish an artwork, bid, settle and see the NFT | The rehearsal recorded a real new-pair sale. A visitor opening the ordinary artwork 1 link saw the earlier registration starting `0x04d68c`. Both pairs have an artwork 1. The public upload page selected the older Core. | Serve the accepted pair in the browser, show the selected issuer in wallet review and persist its receipts. From the gallery open its card and inspect the creator, First Collector, current owner and sale. Keep previously shared links attached to their original registration. |
 | Withdraw or receive a refund | Auction 1 returned the winner's 0.009 test ETH surplus. Auction 2 delivered 0.01 test ETH directly to its outbid collector. Those transactions used the new Core through the rehearsal. The artwork wallet forms in the reviewed checkout remain restricted to the prototype. | Exercise the normal wallet forms against the new issuer. Keep withdrawals against an older Core available to its original creditors, including after switching the active publishing contract. [Receipts and methods](../testnet/ORDINARY_MARKET_REHEARSAL_2026-11-25.md) |
 | Launch a collection | The publicly served builder displayed “Local draft / Unpublished” and “Publish unavailable.” It supports planning first-work and edition auctions. A creator can save a draft locally. | Publish each offered format from the website on Base Sepolia. Confirm the phase terms, payment, issuance and collectible on the public buyer and owner views. [Collection implementation and receipt checks](../canon/CHANGELOG_2026-09-20_COLLECTION_LAUNCH.md) |
-| Use a free allowlist or buy a reserved mint place | Draft terms distinguish a free allowlist from a paid place. A paid place has a published mint price, an escrow and one optional resale window. The draft screen does not issue a place. | For each advertised option, use its deployed testnet configuration. Verify redemption by an eligible buyer. For a paid place also verify the purchase, resale, refund and expiry paths against the published terms. |
+| Use a free allowlist | The approved scope is free, wallet-bound eligibility. The creator sets the NFT mint price in the collection terms. | Open the published collection link with an eligible and an ineligible wallet. Verify the correct allowance, disclosed NFT price, successful mint receipt and refusal for the ineligible account. |
 
 ### Earlier auction withdrawals
 
@@ -29,9 +29,11 @@ On the same release, check the following visitor actions before advertising them
 
 ArtSoul Genesis is a mainnet-only release. The public invitation should describe testnet activity and test ETH. Testnet activity creates no Genesis entitlement.
 
+On December 3 the founder removed paid and tradable mint places from the product. Withdrawals of ordinary auction deposits and refunds to outbid collectors remain part of the release checks. [Collection scope decision](../canon/CONTRACT_REWORK_PLAN.md#auction-of-mint-reservations)
+
 On December 2, the Base and PublicNode RPCs agreed on the candidate's state at [finalized block 66,469,006](https://sepolia.basescan.org/block/66469006), hash `0xb84b1096f7974aa6d401f30500627cf47cc72b9c2196ca5e0869628b9ecfc332`. It held two registered works, two auctions and one minted NFT. Token 1's transfer counter was zero. Keep these rehearsal counts separate from visitor demand or paid resale evidence.
 
-The local EVM suite for the two collection auction formats and mint-place escrow passed all 37 tests on December 2. They exercise phase locks, bidding, collection pricing, minting, reservation resale, expiry and refunds. Public fulfillment requires separate Base Sepolia receipts and website observations.
+The two supported auction formats have local tests covering phase locks, bidding, collection pricing and minting. Public fulfillment requires separate Base Sepolia receipts and website observations.
 
 ## Hosting and contract routing
 

@@ -14,6 +14,7 @@ const sections = [
         blocks: [
             {"type":"paragraph","text":"The public testnet invitation is being prepared. You can browse artworks and save a collection draft in this browser now. Wait for this page to announce opening before starting a public test transaction."},
             {"type":"paragraph","text":"When the testnet opens, anyone can join on Base Sepolia using test ETH. Choose Open first visit guide on this page to browse, create a profile, publish an artwork or design a collection. The guide points to the controls on each page. You can leave and return at any time."},
+            {"type":"paragraph","text":"Joining a collection allowlist is always free. Eligibility stays with the approved wallet. Collection auctions take bids on artworks or editions. Before minting, review the price of the NFT and the network gas."},
             {"type":"paragraph","text":"We will list the supported actions and contract addresses here at opening. Collection publishing and minting will be listed once they work on the public site. Testnet activity does not count towards mainnet Genesis eligibility."}
         ]
     },

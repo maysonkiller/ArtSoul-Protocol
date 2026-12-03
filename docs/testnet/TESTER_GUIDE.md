@@ -1,6 +1,6 @@
 # ArtSoul Testnet Tester Guide
 
-Last updated December 2, 2026.
+Last updated December 3, 2026.
 
 Check [public testnet access](https://artsoulprotocol.com/docs-protocol#public-testnet) before starting. You can browse and save a collection draft while the full release is in preparation. Once the invitation opens, anyone can choose a supported journey. [Release evidence and decision](CONTROLLED_BETA_ENTRY.md#open-public-testnet-entry)
 
@@ -45,6 +45,8 @@ The testnet flow is:
 7. List and buy resale after minting.
 
 Discovery signals such as Like, Would Buy, and Watching affect discovery only. They do not affect settlement, floor price, royalties, mint rights, or auction winners.
+
+For a collection with an allowlist, joining is always free and eligibility stays with the approved wallet. When a mint opens, check the NFT price and network gas before confirming. For a first-work or edition auction, review which artwork or edition your bid buys.
 
 ## Connect Wallet
 

@@ -67,6 +67,9 @@ test('the public invitation opens the current readiness section for any visitor'
   assert.match(html, /anyone can join on Base Sepolia using test ETH/);
   assert.match(html, /collection draft in this browser/);
   assert.match(html, /Testnet activity does not count towards mainnet Genesis eligibility/);
+  assert.match(html, /Joining a collection allowlist is always free/);
+  assert.match(html, /Eligibility stays with the approved wallet/);
+  assert.match(html, /review the price of the NFT and the network gas/);
   assert.ok(searchSiteContent('public testnet access', 'docs').docs.items.some(item => item.url === '/docs-protocol#public-testnet'));
   const h = await harness('#public-testnet');
   h.render();

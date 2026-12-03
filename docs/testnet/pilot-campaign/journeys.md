@@ -18,7 +18,7 @@ Start from [Public testnet access](https://artsoulprotocol.com/docs-protocol#pub
 ## Collection author
 
 1. Choose **Design a collection**. Individuals and projects can use the builder. [Collection builder](https://artsoulprotocol.com/collection-builder)
-2. Choose **First artwork auction and public mint** or **Edition auction then public mint**. Enter the collection name, description and maximum supply. Review phase allocations and eligibility.
+2. Choose **First artwork auction and public mint** or **Edition auction then public mint**. Enter the collection name, description and maximum supply. If a phase uses an allowlist, membership is free and stays with the eligible wallet. Review the NFT mint price and the number of items available in each phase.
 3. Choose **Save draft**. Reopen **Manage drafts** in the same browser and verify the saved fields. **Download draft** keeps a separate copy. A local draft stays unpublished.
 4. For publishing, use the actions listed on the public status page once available. The release operator must verify the live buyer path for each format before inviting participants to publish or mint collections.
 

@@ -169,7 +169,7 @@ In the generic prototype, equal bids are ordered by their on-chain sequence. Wit
 
 **Free community allowlist.** Membership is free. The published mint price and network gas can still be payable. Disclose the allocation, wallet limits and dates before anyone participates. Any creator can choose a launch model. The blue origin mark records a separate review, and Partner status identifies a curated relationship. The partner model retains its first-auction retry limit and 30-day cooldown. [Partner rules](ARTSOUL_CANON_BIBLE_FULL.md#8-partner-collections)
 
-The edition auction allocates actual NFTs. The reservation auction below allocates the right to buy one later. Keep reservation turnover out of artwork sale prices. Publish allocations, unit prices and completed mints separately.
+The edition auction allocates actual NFTs. Publish allocations, unit prices and completed mints separately. A collection can admit eligible wallets to a mint for free and disclose the price of the NFT before purchase.
 
 #### First-work attempts for Partner launches
 
@@ -203,37 +203,9 @@ The November 27 testnet candidates for editions, first-work launches and forged 
 
 #### Auction of mint reservations
 
-**Local prototype, open for drafting by individual creators and projects.** The builder previews both prices before bidding. The [reservation escrow](../../contracts/launch/MintReservationEscrow.sol) reuses the funded auction and holds the price of each place through its own redemption window. The [local fixture](../../contracts/test/MintReservationFixture.sol) exercises custody and NFT issuance on a disposable EVM. The builder has no payment or publishing entry point for this format.
+**Retired on December 3, 2026.** The founder excluded paid and tradable mint places from the public testnet, mainnet and product roadmap. Allowlist membership is free and applies only to the eligible wallet. The mint screen shows the price of the actual NFT and the network fee. Auctions for an individual work, the first work in a collection, and editions continue under their published rules.
 
-**Terms visible before bidding.** Publish the collection, currency, reserved supply, public mint price, exact additional mint payment for a holder, minimum bid for a place and the full timetable. Lock the inventory against public sales. Use a reserve expressed in ETH. Choose the highest funded bids up to the number of places. All winners pay the lowest winning bid when full, or the published reserve when undersubscribed. Break ties by confirmed bid sequence. Losing bids and excess funding become withdrawable in full. The winning payment buys a time-limited right and is separate from the mint payment. Show the bidder's maximum total before signing.
-
-| Illustrative public mint at 1 ETH | Paid for the place | Paid to mint | Total outlay before gas |
-| --- | ---: | ---: | ---: |
-| Winner keeps the place | 0.10 ETH | 0.80 ETH | 0.90 ETH |
-| Another collector buys the place from the winner | 0.15 ETH | 0.80 ETH | 0.95 ETH |
-| Another collector pays a higher asking price | 0.30 ETH | 0.80 ETH | 1.10 ETH |
-
-**Transfer and redemption.** For a pilot, allow one fixed-price resale per place on ArtSoul within 24 hours, then give every final holder a separate full redemption window. Publish its duration before bidding. The first owner can simply keep the place. The contract updates ownership and accepts the resale payment atomically. A cancelled or filled listing cannot be reused. Only the current holder can redeem once. Mint the artwork and collect the exact additional payment together. The UI shows the seller's asking price, the additional payment, the total and when sale proceeds become withdrawable.
-
-| Outcome | Reservation settlement |
-| --- | --- |
-| Mint succeeds | Credit the creator 97.5% and the protocol 2.5% of the original clearing premium plus the actual mint payment, rounded once. Credit the full resale payment to the selling holder. |
-| Holder lets a fully available mint window expire | The place expires, the reserved unit is released, and the place payments settle as above. There is no mint payment or NFT. |
-| Launch fails before delivery and before the holder has had the full usable window | Credit the original place payment to the original payer and any resale payment to its buyer. Keep both payments escrowed until success or normal expiry. Each payer can withdraw independently. Network gas is separate. |
-
-The local contract locks the holder price and reserved inventory before bidding. Finalization opens the windows at its mined timestamp. An entry pause can interrupt the 24-hour resale period. Holders can redeem throughout the following mint window during that pause, and anyone with a credit can withdraw. Resolving an expired place releases at most one unit to the public phase while it is still available. Unsold places stay unminted. The [escrow tests](../../test/MintReservationEscrow.test.cjs) cover exact deadlines, unfilled rounds, separate payer withdrawals, rejected mint recipients, public supply limits, and settlement during a pause.
-
-Before accepting funds, specify how the contract independently establishes a failed launch and its timestamp. The fixture uses a synthetic failure to exercise the refund path. A production implementation and independent review remain open. An indexer must count fulfilled NFT mints for provenance and sale prices, and record place purchases and resales separately. Track the number of redeemed places and unique wallets that minted alongside the published supply.
-
-In local receipts, awarding and reselling a place produced neither a mint nor an NFT transfer. Exercising it emitted one mint at the additional mint price and recorded the NFT recipient as First Collector, including when the holder paid for a gift. The public indexer does not yet ingest these launch events.
-
-**Fee basis selected under the founder's November 19 pricing delegation for the first reservation release.** Apply the existing 2.5% primary rate once to the amount earned by the creator for each resolved place. Redemption earns the original clearing premium plus the actual additional mint payment. Normal expiry earns only the premium. Delivery failure earns zero and both payers recover their full payments. Exclude losing bids, excess deposits, gas and the separate resale payment from the basis. The pilot credits the entire optional resale payment to the selling holder. Ordinary secondary sales of issued NFTs follow the [existing resale split](14_PROTOCOL_REVENUE_AND_TEAM.md#resale). A fee on the mint payment alone would yield zero revenue for a fully prepaid place. A fee-free resale also leaves a project-affiliated holder able to earn resale proceeds. Compare primary proceeds, place resale turnover and redeemed units before expanding the pilot.
-
-For a winning premium of 0.10 ETH, resale at 0.15 ETH and mint payment of 0.80 ETH, redemption credits 0.0225 ETH to ProtocolTreasury, 0.8775 ETH to the creator and 0.15 ETH to the first holder. On normal expiry those credits are 0.0025, 0.0975 and 0.15 ETH respectively. The on-chain mint event records the additional 0.80 ETH on redemption. The launch draft previews the split at the minimum bid. If the final clearing premium is higher, settlement uses the actual funded premium.
-
-The public mint price and the holder's additional mint payment are visible from the start. This mode has no price-reveal step.
-
-OpenSea Studio documents public and allowlisted sale stages. QQL documents separately issued passes traded on OpenSea and redeemable for one work, without expiry. These are precedents for individual features. Their documentation does not establish a Studio template for an auction of reserved places with one 24-hour resale window. [OpenSea Studio and SeaDrop](https://docs.opensea.io/docs/seadrop) · [QQL Mint Pass](https://www.qql.art/docs/how-to-qql/what-is-a-qql-mint-pass)
+The November reservation experiment is preserved in the [historical design](https://github.com/maysonkiller/ArtSoul-Protocol/blob/f23ea346/docs/canon/CONTRACT_REWORK_PLAN.md#auction-of-mint-reservations) and the [local test fixture](../../contracts/test/MintReservationFixture.sol). Its simulated payments and refunds are excluded from protocol revenue, release requirements and demand figures.
 
 ### Resale completeness
 
