@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMintReservationDraft, parseDraft, previewMintReservation, reservationPayout, reservationPublicMint, reviewConfig } from '../src/features/collections/launch-config.js';
+import { ARCHIVED_DRAFT_KEY, DRAFT_KEY, MECHANISMS, createDraft, createMintReservationDraft, isRetiredCollectionDraft, loadDraft, parseDraft, previewMintReservation, reservationPayout, reservationPublicMint, reviewConfig, saveDraft, supportsPhaseCallReview } from '../src/features/collections/launch-config.js';
 
 function configuredDraft() {
     const draft = createMintReservationDraft();
@@ -18,7 +18,7 @@ function configuredDraft() {
 test('a reservation draft counts reserved inventory once and stays outside the funded NFT auction contract', () => {
     const draft = configuredDraft();
     const review = reviewConfig(parseDraft(JSON.stringify(draft)));
-    assert.deepEqual(review.findings, []);
+    assert.deepEqual(review.findings.map(finding => finding.code), ['MECHANISM_INVALID']);
     assert.equal(review.allocationTotal, '20');
     assert.equal(review.reserve, '0');
     assert.equal(review.canPublish, false);
@@ -79,7 +79,7 @@ test('review rejects a hidden or linked public price, early rollover, unknown pr
     assert.ok(reviewConfig(draft).findings.some(finding => finding.code === 'RESERVATION_PUBLIC_PRICE'));
 });
 
-test('incomplete reservation fields remain editable and invalid imported field types fail before rendering', () => {
+test('historical incomplete fields remain readable and invalid imported field types fail before rendering', () => {
     const draft = createMintReservationDraft();
     assert.deepEqual(parseDraft(JSON.stringify(draft)), draft);
     const [phase] = draft.phases;
@@ -92,4 +92,23 @@ test('incomplete reservation fields remain editable and invalid imported field t
     phase.reservation = { mintPriceEth: '1' };
     phase.mechanism = 'fixed';
     assert.ok(reviewConfig(draft).contractCompatibility.findings.some(finding => finding.code === 'CONTRACT_MINT_RESERVATION'));
+});
+
+test('a retired draft cannot request calls or replace another draft and its original survives a new save', () => {
+    const retired = configuredDraft();
+    const serialized = JSON.stringify(retired, null, 2);
+    const entries = new Map([[DRAFT_KEY, serialized]]);
+    const store = {getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value)};
+    assert.equal(Object.hasOwn(MECHANISMS, 'mint-reservation'), false);
+    assert.equal(isRetiredCollectionDraft(loadDraft(store)), true);
+    assert.equal(supportsPhaseCallReview(retired), false);
+    assert.throws(() => saveDraft(store, retired), /read-only/);
+    assert.equal(entries.get(DRAFT_KEY), serialized);
+    const ordinary = createDraft();
+    saveDraft(store, ordinary);
+    assert.equal(entries.get(ARCHIVED_DRAFT_KEY), serialized);
+    assert.deepEqual(loadDraft(store), ordinary);
+    retired.phases[0].mechanism = 'fixed';
+    assert.equal(isRetiredCollectionDraft(retired), true);
+    assert.equal(supportsPhaseCallReview(retired), false);
 });

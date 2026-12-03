@@ -2,12 +2,12 @@
 import { collectionAssetKey, getCollectionNetwork } from '../../config/collection-networks.js';
 
 export const DRAFT_KEY = 'artsoul_collection_draft_v1';
+export const ARCHIVED_DRAFT_KEY = 'artsoul_archived_collection_draft_v1';
 export const SCHEMA_VERSION = 1;
 export const MAX_DRAFT_ITEMS = 64;
 export const MECHANISMS = Object.freeze({
     free: 'Free mint', fixed: 'Fixed price', claim: 'Claim', fcfs: 'First come, first served',
     gtd: 'Guaranteed allocation', 'uniform-auction': 'Uniform-price auction',
-    'mint-reservation': 'Auction of mint reservations',
     'first-artwork-auction': 'First artwork auction',
     burn: 'Burn to mint', craft: 'Craft to mint'
 });
@@ -178,6 +178,7 @@ export function hasFirstWorkMint(draft) {
 }
 
 export function supportsPhaseCallReview(draft) {
+    if (isRetiredCollectionDraft(draft)) return false;
     const [auction, mint] = draft.phases;
     return Number(draft.chainId) === 84532 && draft.phases.length === 2 && !draft.crafting.enabled &&
         (hasFirstWorkMint(draft) || auction.mechanism === 'uniform-auction') &&
@@ -247,9 +248,20 @@ export function scheduleTimestamp(value) {
     return Date.parse(value);
 }
 
+export function isRetiredCollectionDraft(draft) {
+    return draft.phases.some(phase => phase.mechanism === 'mint-reservation' || phase.reservation !== undefined);
+}
+
 export function saveDraft(storage, draft) {
     const serialized = JSON.stringify(draft);
     parseDraft(serialized);
+    if (isRetiredCollectionDraft(draft)) throw new Error('This archived draft is read-only.');
+    const previous = storage.getItem(DRAFT_KEY);
+    if (previous) {
+        let historical;
+        try { historical = parseDraft(previous); } catch { /* Leave unknown formats outside this archive. */ }
+        if (historical && isRetiredCollectionDraft(historical)) storage.setItem(ARCHIVED_DRAFT_KEY, previous);
+    }
     storage.setItem(DRAFT_KEY, serialized);
 }
 
@@ -287,7 +299,7 @@ export function reviewLocalContractCapabilities(config) {
             if (!Number.isFinite(timestamp) || timestamp < 0 || timestamp % 1000 !== 0) add('CONTRACT_TIMESTAMP', `${label}: ${field === 'startAt' ? 'start' : 'end'} must be an exact non-negative whole Unix second; the contract cannot preserve fractional seconds.`);
         }
         if (phase.mechanism === 'mint-reservation' || phase.reservation !== undefined) {
-            add('CONTRACT_MINT_RESERVATION', `${label}: the reservation escrow has been tested locally. Publishing and payments require verified launch-failure handling and a reviewed release.`);
+            add('CONTRACT_MINT_RESERVATION', `${label}: this historical launch format is read-only.`);
             if (index !== 0 || config.phases.length !== 2 || !reservationPublicMint(config.phases, index)) {
                 add('CONTRACT_RESERVATION_PHASES', 'The local reservation escrow supports an opening auction followed by one fixed-price public mint.');
             }

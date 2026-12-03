@@ -32,10 +32,6 @@ export function PhaseTable({ config }) {
                     }
                 } else if (['claim', 'free'].includes(phase.mechanism)) {
                     price = !priceEth || parseEth(priceEth) === 0n ? 'Free' : 'Invalid free-claim price';
-                } else if (phase.mechanism === 'mint-reservation') {
-                    const minimum = priceEth ? `${priceEth} ETH minimum bid per place` : 'Minimum place bid not set';
-                    const mint = phase.reservation?.mintPriceEth;
-                    price = `${minimum}. ${mint ? `${mint} ETH due at mint.` : 'Holder mint payment not set.'} The creator pays 2.5% on earned place and mint proceeds. Reselling the place carries a 0% fee.`;
                 } else if (priceEth) {
                     price = `${priceEth} ETH${setsMintPrice(phase) ? ' reserve' : ''}`;
                 }
