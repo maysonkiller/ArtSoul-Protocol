@@ -1,4 +1,5 @@
 import { access, readFile, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildVoicePhraseIndex } from './build-voice-phrase-index.mjs';
@@ -119,11 +120,25 @@ for (const filename of ['artsoul-social-preview-v2.png', 'artsoul-social-preview
     }
 }
 
+const walletConfigBytes = await readFile(path.join(dist, 'contracts-config.js'));
+const walletConfigHash = createHash('sha256').update(walletConfigBytes).digest();
+const walletPages = new Set(['index.html', 'gallery.html', 'artwork.html', 'profile.html', 'upload.html']);
+const walletReferences = /<(?:script|link)\b[^>]*\s(?:src|href)=["']\/contracts-config\.js(?:\?[^"']*)?["'][^>]*>/gi;
 for (const page of pages) {
     const [source, built] = await Promise.all([
         readFile(path.join(root, page), 'utf8'),
         readFile(path.join(dist, page), 'utf8')
     ]);
+    const configTags = built.match(walletReferences) || [];
+    if (configTags.length !== (source.match(walletReferences) || []).length ||
+        (walletPages.has(page) && !configTags.some(tag => /^<script\b/i.test(tag)))) {
+        throw new Error(`Missing built wallet configuration on ${page}`);
+    }
+    const configUrl = `/contracts-config.js?v=${walletConfigHash.toString('hex')}`;
+    if (configTags.some(tag => !(tag.includes(`"${configUrl}"`) || tag.includes(`'${configUrl}'`)) ||
+        !tag.includes(`integrity="sha256-${walletConfigHash.toString('base64')}"`))) {
+        throw new Error(`The wallet configuration cache key or integrity check is stale on ${page}`);
+    }
 
     // Verify the actual built response, not merely the source HTML. Exact
     // metadata equivalence also protects artwork-specific tag IDs and URLs.

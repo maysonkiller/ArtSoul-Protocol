@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { browserContractRelease } from './browser-contract-release.mjs';
 
 const record = JSON.parse(await readFile(new URL('../docs/testnet/ordinary-auction-1-settlement.json', import.meta.url), 'utf8'));
-const reviewedConfig = await readFile(new URL('../contracts-config.js', import.meta.url), 'utf8');
+const reviewedConfig = browserContractRelease(await readFile(new URL('../contracts-config.js', import.meta.url), 'utf8'), 'ordinary');
 const sameAddress = (actual, expected) => typeof actual === 'string' && actual.toLowerCase() === expected;
 const matchesPair = row => row?.chain_id === record.chainId && sameAddress(row.core_address, record.coreAddress) &&
     sameAddress(row.nft_address, record.nftAddress);
@@ -61,15 +62,54 @@ function checkHistory(data) {
         sameAddress(event.first_collector_address, minted.firstCollector)), 'The timeline is missing a reviewed receipt');
 }
 
-export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now = Date.now, reviewedSource = reviewedConfig } = {}) {
+async function checkGalleryJourney(base, request, read) {
+    const html = (await read('/gallery', 'text')).replace(/<!--[\s\S]*?-->/g, '');
+    const entry = html.match(/<script\b[^>]*\ssrc=["'](\/(?:assets\/gallery-[\w-]+\.js|src\/entries\/gallery\.jsx)(?:\?[^"'#]*)?)["'][^>]*>/i);
+    assert.ok(entry && (await read(entry[1], 'text')).includes('receipt_catalog'),
+        'The served gallery does not enable its registration view');
+
+    // Exercise the same list validation, link builder and detail lookup as the
+    // two pages. Only local, reviewed scripts execute. No wallet is connected.
+    const window = { addEventListener() {}, dispatchEvent() {}, localStorage: { getItem: () => null } };
+    const scripts = await Promise.all(['../src/ui/artwork-url.js', '../supabase-client.js'].map(file =>
+        readFile(new URL(file, import.meta.url), 'utf8')));
+    runInNewContext(scripts.join('\n'), { window, URLSearchParams, CustomEvent, fetch: path => {
+        assert.equal(new URL(path, base).pathname, '/api/public/artworks');
+        return request(path);
+    } }, { timeout: 1000 });
+    const db = window.ArtSoulDB, urls = window.ArtSoulArtworkUrl;
+    const feed = await db.getPublicProjectionArtworks({ limit: 200 }, true);
+    assert.ok(matchesPair(feed.receipt_catalog), 'The normal gallery does not advertise the reviewed registration catalog');
+    const page = await db.getOrdinaryRegistrationPage(feed.receipt_catalog, null);
+    const row = page.data[0];
+    assert.ok(row, 'The gallery registration list has no visible work');
+    const detailUrl = new URL(urls.artworkPath(row.id, row), base);
+    const issuer = urls.currentArtworkIssuer(detailUrl);
+    assert.ok(detailUrl.origin === base.origin && urls.currentArtworkId(detailUrl) === row.id &&
+        matchesPair({ chain_id: row.chain_id, ...issuer }), 'The gallery link does not retain its issuing contracts');
+    const detailPage = await read(detailUrl.pathname + detailUrl.search, 'text');
+    assert.ok(detailPage.includes('data-artwork-static-skeleton'), 'The qualified link does not open the artwork page');
+    const detail = await db.getArtwork(urls.currentArtworkId(detailUrl), issuer);
+    const keys = ['id', 'artwork_id', 'creator', 'transaction_hash', 'block_number', 'registration_log_index', 'token_id', 'mint_transaction_hash'];
+    assert.ok(detail?.source === 'ordinary_artwork_receipts' && detail.moderation_hidden !== true &&
+        row.moderation_hidden !== true && keys.every(key => Object.hasOwn(row, key) && detail[key] === row[key]),
+        'Opening the gallery registration does not resolve the same visible receipt');
+}
+
+export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now = Date.now, reviewedSource = reviewedConfig, discovery = false } = {}) {
     const base = new URL(origin);
     if (base.origin !== origin || !['https:', 'http:'].includes(base.protocol) ||
         (base.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname))) {
         throw new Error('Use an HTTPS origin or an HTTP loopback origin');
     }
-    async function read(path, format) {
-        const response = await fetchImpl(new URL(path, base), { cache: 'no-store', redirect: 'error',
+    function request(path) {
+        const url = new URL(path, base);
+        assert.equal(url.origin, base.origin);
+        return fetchImpl(url, { cache: 'no-store', redirect: 'error',
             signal: AbortSignal.timeout(12_000) });
+    }
+    async function read(path, format) {
+        const response = await request(path);
         if (!response.ok) throw new Error(`HTTP ${response.status} for ${new URL(path, base).pathname}`);
         return format === 'json' ? response.json() : response.text();
     }
@@ -88,6 +128,9 @@ export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now =
         artwork: async () => checkCard(await read('/api/public/artworks?' + work, 'json')),
         provenance: async () => checkHistory(await read('/api/public/artwork-provenance?' + work, 'json'))
     };
+    if (discovery) {
+        checks.gallery = () => checkGalleryJourney(base, request, read);
+    }
     const results = await Promise.all(Object.entries(checks).map(async ([surface, check]) => {
         try {
             await check();
@@ -101,7 +144,12 @@ export async function checkPublicPilotRouting(origin, { fetchImpl = fetch, now =
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    const report = await checkPublicPilotRouting(process.argv[2] || 'https://artsoulprotocol.com');
+    const args = process.argv.slice(2);
+    const origins = args.filter(arg => arg !== '--discovery');
+    if (origins.length > 1 || origins.some(arg => arg.startsWith('--'))) {
+        throw new Error('Usage: node scripts/check-public-pilot-routing.mjs [origin] [--discovery]');
+    }
+    const report = await checkPublicPilotRouting(origins[0] || 'https://artsoulprotocol.com', { discovery: args.includes('--discovery') });
     console.log(JSON.stringify(report, null, 2));
     if (!report.matched) process.exitCode = 1;
 }

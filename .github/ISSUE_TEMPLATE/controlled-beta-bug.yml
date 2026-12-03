@@ -1,11 +1,11 @@
-name: Controlled beta bug
-description: Report a reproducible defect found during an invited ArtSoul Base Sepolia test window.
-title: "[Controlled beta]: "
+name: Public testnet bug
+description: Report a problem you encountered on the ArtSoul Base Sepolia website.
+title: "[Testnet] "
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for testing ArtSoul. Use testnet information only. Never post a seed phrase, private key, session topic, authenticated credential, RPC URL containing a key, database URL, or service key. Report security, privacy, copyright, or credential exposure privately through your invitation channel instead of this public form.
+        Use testnet information only. Never post a seed phrase, private key, session topic, authenticated credential, RPC URL containing a key, database URL, or service key. Report security, privacy, copyright, or credential exposure privately using [Help and contact](https://artsoulprotocol.com/docs-protocol#support).
 
   - type: checkboxes
     id: safety
@@ -159,6 +159,4 @@ body:
       label: Final check
       options:
         - label: I searched open issues for the same defect.
-          required: true
-        - label: I can be contacted through the controlled-beta invitation channel if private follow-up is needed.
           required: true

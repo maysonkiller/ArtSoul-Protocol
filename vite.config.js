@@ -1,4 +1,5 @@
 import { cp, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
@@ -6,6 +7,7 @@ import { defineConfig } from 'vite';
 import { version as ethersVersion } from 'ethers';
 import { reownFrameCompatibility } from './scripts/reown-frame-compatibility.mjs';
 import { inlineCriticalFirstPaint } from './scripts/critical-first-paint.mjs';
+import { buildBrowserContractRelease } from './scripts/browser-contract-release.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(root, 'dist');
@@ -40,7 +42,6 @@ const legacyRootAssets = [
     'storage-image.js',
     'base-network.js',
     'button-effects.css',
-    'contracts-config.js',
     'contracts-integration.js',
     // default-avatar.png deliberately lives in publicDir instead of here. It is
     // the one neutral account avatar, referenced by the identical literal URL
@@ -182,9 +183,23 @@ function keepLegacyRuntimeModulesSeparate() {
 }
 
 function copyLegacyRuntimeAssets() {
+    let contractDigest;
     return {
         name: 'copy-legacy-runtime-assets',
         apply: 'build',
+        async buildStart() {
+            const original = await readFile(path.join(root, 'contracts-config.js'), 'utf8');
+            const source = buildBrowserContractRelease(original, process.env);
+            contractDigest = createHash('sha256').update(source).digest();
+            this.emitFile({ type: 'asset', fileName: 'contracts-config.js', source });
+        },
+        transformIndexHtml: {
+            order: 'post',
+            handler(html) {
+                return html.replace(/(<(?:script|link)\b[^>]*?\s(?:src|href)\s*=\s*)(["'])\/contracts-config\.js(?:\?[^"'#]*)?\2/gi,
+                    (_, prefix, quote) => `${prefix}${quote}/contracts-config.js?v=${contractDigest.toString('hex')}${quote} integrity="sha256-${contractDigest.toString('base64')}"`);
+            }
+        },
         async closeBundle() {
             await Promise.all([...legacyRootAssets, ...legacyClientFiles].map(copyRelative));
             await copyFile(ethersBrowserFile, path.join(outDir, ethersAsset));

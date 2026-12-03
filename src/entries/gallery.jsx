@@ -1,5 +1,6 @@
 import { React, createRoot } from './react-runtime.js';
 import { CardGridSkeleton } from './loading-skeletons.jsx';
+import { RegistrationRecords } from '../features/discovery/registration-records.jsx';
 import '../ui/components/artwork-player.js';
 import { useAuctionExpiry } from '../features/auction/use-auction-expiry.js';
 import '../../supabase-client.js';
@@ -408,6 +409,8 @@ const { useState, useEffect, useMemo, useRef } = React;
             return (
                 <>
                         <div data-visit-slot="gallery-filter" hidden />
+                        {artworkCorpus?.receipt_catalog && activeTab === 'all' && !hasActiveFilters() && sortBy === 'discovery' &&
+                            <RegistrationRecords issuer={artworkCorpus.receipt_catalog} />}
                         {/* Filters */}
                         <div className="gallery-filter-panel rounded-xl">
                             <div className="gallery-tab-row" ref={galleryTabsRef} role="group" aria-label="Artwork categories">

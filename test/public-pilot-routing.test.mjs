@@ -21,7 +21,7 @@ function responses() {
                 last_confirmed_block: record.blockNumber, last_indexed_block: record.blockNumber },
             latest_core_event: { contract_address: coreAddress, block_number: record.blockNumber }
         },
-        '/api/public/artworks': { success: true, data: [{ ...scope, artwork_id: registration.artworkId,
+        '/api/public/artworks': { success: true, data: [{ ...scope, id: `v41:${chainId}:${registration.artworkId}`, artwork_id: registration.artworkId,
             creator: registration.creator, transaction_hash: registration.transactionHash, block_number: registration.blockNumber,
             registration_log_index: registration.logIndex, token_id: mint.tokenId, mint_transaction_hash: record.transactionHash }] },
         '/api/public/artwork-provenance': { success: true, complete: true, ...scope, artwork_id: registration.artworkId,
@@ -32,14 +32,30 @@ function responses() {
                 token_id: mint.tokenId, first_collector_address: mint.firstCollector }] }
     };
 }
-function check(fixtures) {
-    return checkPublicPilotRouting('https://pilot.example', { now: () => now, reviewedSource, fetchImpl: async (url, options) => {
+function check(fixtures, discovery = false) {
+    return checkPublicPilotRouting('https://pilot.example', { now: () => now, reviewedSource, discovery, fetchImpl: async (url, options) => {
         assert.equal(url.origin, 'https://pilot.example');
         assert.equal(options.redirect, 'error');
+        if (url.pathname === '/api/public/artworks' && url.searchParams.get('limit') === '200') {
+            assert.equal(url.search, '?limit=200');
+            return Response.json(fixtures.gallery);
+        }
+        if (url.pathname === '/api/public/artworks' && url.searchParams.get('view') === 'registration_receipts') {
+            assert.equal(url.search, '?view=registration_receipts');
+            return Response.json(fixtures.page);
+        }
+        if (url.pathname.startsWith('/artwork/')) {
+            assert.equal(url.searchParams.get('core_address'), coreAddress);
+            assert.equal(url.searchParams.get('nft_address'), nftAddress);
+        }
         if (url.pathname.startsWith('/api/')) {
             assert.equal(url.searchParams.get('chain_id'), String(chainId));
             assert.equal(url.searchParams.get('core_address'), coreAddress);
             if (!url.pathname.endsWith('indexer-status')) {
+                if (url.pathname === '/api/public/artworks' && url.searchParams.get('limit') === '1') {
+                    assert.equal(url.searchParams.get('nft_address'), nftAddress);
+                    return Response.json(fixtures.details[url.searchParams.get('artwork_id')]);
+                }
                 assert.equal(url.searchParams.get('artwork_id'), registration.artworkId);
                 assert.equal(url.searchParams.get('nft_address'), nftAddress);
             }
@@ -71,4 +87,48 @@ test('a stale cursor, a missing card or a disabled configuration cannot pass on 
     const report = await check(fixtures);
     assert.equal(report.matched, false);
     assert.deepEqual(report.results.filter(result => result.passed).map(result => result.surface), ['provenance']);
+});
+
+function discoveryFixtures() {
+    const fixtures = responses();
+    const row = { ...fixtures['/api/public/artworks'].data[0], id: `v41:${chainId}:2`, artwork_id: '2',
+        token_id: null, mint_transaction_hash: null };
+    fixtures['/gallery'] = '<script type="module" src="/assets/gallery-current.js"></script>';
+    fixtures['/assets/gallery-current.js'] = 'model.receipt_catalog';
+    fixtures['/artwork/2'] = '<div data-artwork-static-skeleton></div>';
+    fixtures.gallery = { success: true, data: [{ id: row.id }], receipt_catalog: { ...scope } };
+    fixtures.page = { success: true, source: 'ordinary_artwork_receipts', data: [row], next_before_artwork_id: null };
+    fixtures.details = { 2: { success: true, data: [{ ...row, source: 'ordinary_artwork_receipts' }] } };
+    return fixtures;
+}
+
+test('the normal gallery opens a visible signed registration alongside an older work with the same number', async () => {
+    const fixtures = discoveryFixtures();
+    assert.equal((await check(fixtures, true)).matched, true);
+    fixtures['/contracts-config.js'] += ' /* old publishing configuration */';
+    fixtures['/api/public/artwork-provenance'].complete = false;
+    const report = await check(fixtures, true);
+    assert.equal(report.matched, false);
+    assert.deepEqual(report.results.filter(result => !result.passed).map(result => result.surface), ['browser', 'provenance']);
+});
+
+test('stale code, missing catalog advertisement, wrong issuer and hidden or changed receipts fail discovery', async t => {
+    const cases = {
+        'old gallery build': f => { f['/assets/gallery-current.js'] = 'prototypeOnly()'; },
+        'prototype-only feed': f => { delete f.gallery.receipt_catalog; },
+        'catalog from another issuer': f => { f.gallery.receipt_catalog.nft_address = coreAddress; },
+        'different issuer in the list': f => { f.page.data[0].core_address = nftAddress; },
+        'no visible registrations': f => { f.page.data = []; },
+        'hidden after listing': f => { f.details[2].data = []; },
+        'wrong detail issuer': f => { f.details[2].data[0].nft_address = coreAddress; },
+        'different receipt position': f => { f.details[2].data[0].registration_log_index += 1; },
+        'stale mint information': f => { f.details[2].data[0].token_id = '5'; },
+        'scoped link opens the wrong page': f => { f['/artwork/2'] = '<div>Home</div>'; }
+    };
+    for (const [name, change] of Object.entries(cases)) await t.test(name, async () => {
+        const fixtures = discoveryFixtures();
+        change(fixtures);
+        const report = await check(fixtures, true);
+        assert.deepEqual(report.results.filter(result => !result.passed).map(result => result.surface), ['gallery']);
+    });
 });

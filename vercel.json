@@ -35,6 +35,12 @@
       ]
     },
     {
+      "source": "/contracts-config.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    },
+    {
       "source": "/assets/:path*",
       "headers": [
         {

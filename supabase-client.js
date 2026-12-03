@@ -410,6 +410,10 @@ async function getPublicProjectionArtworks(options = {}, throwOnUnavailable = fa
             rows = await applyConfirmedAuctionUpdates(Array.isArray(result.data) ? result.data : [], options, suppressed);
         }
         rows.public_metrics = result.public_metrics || null;
+        if (result.receipt_catalog?.chain_id === 84532 && provenanceAddress(result.receipt_catalog.core_address) &&
+            provenanceAddress(result.receipt_catalog.nft_address) && result.receipt_catalog.core_address !== result.receipt_catalog.nft_address) {
+            rows.receipt_catalog = result.receipt_catalog;
+        }
         if (result.creator_page) rows.creator_page = result.creator_page;
         return rows;
     } catch (error) {
@@ -446,6 +450,26 @@ function provenanceAddress(value) {
 
 function hasArtworkIssuer(value) {
     return value != null && (Object.hasOwn(value, 'core_address') || Object.hasOwn(value, 'nft_address'));
+}
+
+async function getOrdinaryRegistrationPage(issuer, before) {
+    const result = await backendRead('/api/public/artworks' + buildQuery({ view: 'registration_receipts', before_artwork_id: before }));
+    const validId = id => typeof id === 'string' && /^[1-9]\d{0,77}$/.test(id) && BigInt(id) < 2n ** 256n;
+    if (result.success !== true || result.source !== 'ordinary_artwork_receipts' || !Array.isArray(result.data) ||
+        result.data.length > 6 || (result.next_before_artwork_id !== null &&
+        (!validId(result.next_before_artwork_id) || result.next_before_artwork_id !== result.data.at(-1)?.artwork_id))) {
+        throw new Error('Registration page could not be verified.');
+    }
+    let previous = before;
+    for (const row of result.data) {
+        if (row.chain_id !== issuer.chain_id || row.core_address !== issuer.core_address || row.nft_address !== issuer.nft_address ||
+            !validId(row.artwork_id) || (previous && BigInt(previous) <= BigInt(row.artwork_id)) ||
+            row.id !== `v41:${issuer.chain_id}:${row.artwork_id}` || !window.ArtSoulArtworkUrl.artworkPath(row.id, row)) {
+            throw new Error('Registration does not match the selected contracts.');
+        }
+        previous = row.artwork_id;
+    }
+    return result;
 }
 
 async function getArtworkProvenance(artwork = {}) {
@@ -1235,6 +1259,7 @@ window.ArtSoulDB = {
     // Artworks
     createArtwork,
     getPublicProjectionArtworks,
+    getOrdinaryRegistrationPage,
     getPublicProjectionArtwork,
     getLiveAuctionActivity,
     getArtworkProvenance,

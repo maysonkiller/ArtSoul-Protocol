@@ -3,6 +3,7 @@ import { getModerationAccess } from '../../moderation-access.js';
 import { PUBLIC_PROFILE_SOURCE } from '../../profile-fields.js';
 import { readArtworkAuraKinds } from '../../platform-artwork-aura.js';
 import { withCatalogMintOrigins } from '../../catalog-mint-origin.js';
+import { receiptIssuer, useOrdinaryReceipts, readOrdinaryReceipts, readOrdinaryReceiptPage } from '../../ordinary-artwork-receipts.js';
 import { readAuraBorderSetting } from '../../aura-border-setting.js';
 import { allowedArtworkUrl, readArtworkMetadata } from '../../safe-artwork-fetch.js';
 import { readAIValuation } from '../../../features/artwork/ai-valuation-values.js';
@@ -1446,7 +1447,32 @@ export default async function handler(req, res) {
   try {
     const response = await readWithNftOwnershipRetry(async () => {
     const requestQuery = req.query || {};
+    if (requestQuery.view === 'registration_receipts') {
+      if (process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED !== 'true' || !useOrdinaryReceipts(receiptIssuer)) {
+        throw Object.assign(new Error('Registration catalog unavailable.'), { statusCode: 404, code: 'ARTWORK_NOT_FOUND' });
+      }
+      return { cacheControl: 'private, no-store', body: await readOrdinaryReceiptPage(requestQuery) };
+    }
     const directLookup = parseDirectLookup(requestQuery);
+    if (directLookup?.core && process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED === 'true' && useOrdinaryReceipts(directLookup)) {
+      const work = await readOrdinaryReceipts(directLookup);
+      if (!work) throw Object.assign(new Error('Artwork unavailable.'), { statusCode: 404, code: 'ARTWORK_NOT_FOUND' });
+      if (requestQuery.owner) throw Object.assign(new Error('Current ownership is unavailable.'), { statusCode: 503, code: 'NFT_OWNERSHIP_UNAVAILABLE' });
+      const card = {
+        id: `v41:${work.chain_id}:${work.artwork_id}`, source: 'ordinary_artwork_receipts',
+        chain_id: work.chain_id, core_address: work.core_address, nft_address: work.nft_address,
+        artwork_id: work.artwork_id, blockchain_id: work.artwork_id, network: 'baseSepolia',
+        title: `Artwork #${work.artwork_id}`, creator: work.creator, creator_id: work.creator,
+        block_number: work.block_number, registration_log_index: work.log_index, transaction_hash: work.transaction_hash,
+        minted: work.token_id ? true : null, token_id: work.token_id, mint_transaction_hash: work.sale_hash,
+        auction_winner_address: work.first_collector, current_owner_address: null, ownership_status: 'unavailable',
+        ownership_profiles: Object.fromEntries([work.creator, work.first_collector].filter(Boolean).map(wallet => [wallet, null])),
+        bids: []
+      };
+      const data = filterCards([card], requestQuery);
+      return { cacheControl: 'private, no-store', body: { success: true, source: card.source, data, count: data.length,
+        complete: false, public_metrics: null, suppressed_artwork_ids: [], warnings: [] } };
+    }
     const creatorScope = directLookup ? null : parseCreatorScope(requestQuery);
     const { cards, bids, diagnostics, warnings, publicMetrics, ownership, deferredMetadata, creatorPage } = directLookup
       ? await getDirectProjectionSnapshot(directLookup, requestQuery.fresh === '1')
@@ -1511,6 +1537,8 @@ export default async function handler(req, res) {
       source: 'v41_projection',
       data,
       count: data.length,
+      ...(!directLookup && !creatorScope && process.env.ARTSOUL_ORDINARY_RECEIPTS_ENABLED === 'true' && useOrdinaryReceipts(receiptIssuer) &&
+        { receipt_catalog: { chain_id: receiptIssuer.chain, core_address: receiptIssuer.core, nft_address: receiptIssuer.nft } }),
       suppressed_artwork_ids: suppressedArtworkIds,
       public_metrics: isDirectArtworkLookup ? null : publicMetrics,
       ...(creatorPage ? { creator_page: creatorPage } : {}),

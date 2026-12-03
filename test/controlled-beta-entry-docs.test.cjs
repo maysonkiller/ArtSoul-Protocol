@@ -19,7 +19,16 @@ const canonicalBacklog = read('docs/canon/12_IMPLEMENTATION_BACKLOG.md');
 const issueFormSource = read('.github/ISSUE_TEMPLATE/controlled-beta-bug.yml');
 const issueForm = yaml.load(issueFormSource);
 
-test('beta invitations remain NO-GO until the window checklist and P1 gates pass', () => {
+test('public entry dispenses with invitations by role and requires a working full-feature release', () => {
+    const active = entry.split('## Archived controlled-beta record')[0];
+    assert.match(active, /Public invitation status on December 2, 2026: HOLD/);
+    assert.match(active, /Anyone can choose an available journey/);
+    assert.match(active, /private cohort, individual assignment and a seven-day pilot are no longer prerequisites/);
+    assert.match(active, /Hold the full-feature invitation until collection publishing has end-to-end evidence/);
+    assert.match(active, /zero open P1s/);
+});
+
+test('the historical beta window retains its acceptance evidence', () => {
     assert.match(entry, /Status: \*\*NO-GO/);
     assert.match(entry, /GO is permitted only when every operator checklist item is evidenced and no P1/);
     assert.match(entry, /Any missing evidence means NO-GO/);
@@ -60,14 +69,17 @@ test('tester-facing documents use Base Sepolia only and remove stale hard-coded 
     assert.match(guide, /Active test network:\n\n- Base Sepolia/);
     assert.doesNotMatch(guide, /Supported test networks:[\s\S]*Ethereum Sepolia/);
     assert.doesNotMatch(guide, /Do not settle Base Sepolia `auctionId=2`/);
-    assert.match(guide, /Use only the artwork and auction IDs assigned by the operator/);
+    assert.match(guide, /Open an active auction from a public gallery card/);
+    assert.match(guide, /Different contracts can use the same artwork or auction number/);
+    assert.doesNotMatch(guide, /assigned by the operator|invitation channel/i);
     assert.match(fallbackReport, /P1 — safety, authorization, economic truth/);
     assert.doesNotMatch(fallbackReport, /- Ethereum Sepolia/);
 });
 
 test('public issue form parses and requires reproducible, redacted evidence', () => {
-    assert.equal(issueForm.name, 'Controlled beta bug');
-    assert.equal(issueForm.title, '[Controlled beta]: ');
+    assert.equal(issueForm.name, 'Public testnet bug');
+    assert.equal(issueForm.title, '[Testnet] ');
+    assert.doesNotMatch(issueFormSource, /invitation channel/);
     assert.ok(Array.isArray(issueForm.body));
 
     const byId = new Map(issueForm.body.filter(item => item.id).map(item => [item.id, item]));

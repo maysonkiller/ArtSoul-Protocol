@@ -93,9 +93,12 @@ export async function checkRegistrationRangeIntake(pool) {
         return base(method, params);
     }, { origin: base.origin }));
     const sync = preview => syncOrdinaryHistory({ pool, pair, origin, providers, maxBlocks: 1, registrationsOnly: true, preview });
+    const status = () => syncOrdinaryHistory({ pool, pair, origin, providers, maxBlocks: 1, registrationsOnly: true, statusOnly: true });
     const count = async table => Number((await pool.query(`SELECT count(*) FROM artsoul_private.${table} WHERE chain_id=84532 AND core_address=$1`,
         [pair.coreAddress])).rows[0].count);
     const initialCursor = (await pool.query('SELECT * FROM public.indexer_state ORDER BY chain_id')).rows;
+    assert.deepEqual(await status(), { status: 'uninitialized', throughBlock: null, blocksBehind: 2,
+        finalized: height + 1, blockHash: null });
     assert.equal((await sync(true)).status, 'verified');
     assert.equal(await count('ordinary_registration_ranges'), 0);
     const verified = await discoverOrdinaryRegistrations(pair, height, height, providers, origin.previousBlockHash);
@@ -111,6 +114,8 @@ export async function checkRegistrationRangeIntake(pool) {
     assert.deepEqual(writes.sort(), [false, true]);
     assert.equal(await count('ordinary_registrations'), 1);
     assert.equal(await count('ordinary_registration_ranges'), 1);
+    assert.deepEqual(await status(), { status: 'behind', throughBlock: height, blocksBehind: 1,
+        finalized: height + 1, blockHash: location.blockHash });
     const latest = await ordinaryRegistrationProgress(pool, pair, origin);
     assert.deepEqual(latest, { fromBlock: height + 1, previousBlockHash: location.blockHash, workCount: '1' });
     await assert.rejects(ordinaryRegistrationProgress(pool, { ...pair, nftAddress: pair.coreAddress }, origin), /checkpoint/);
@@ -126,6 +131,8 @@ export async function checkRegistrationRangeIntake(pool) {
         assert.equal(resumed.throughBlock, height + 1);
     } finally { await restarted.end(); }
     assert.equal((await sync(false)).status, 'caught-up');
+    assert.deepEqual(await status(), { status: 'caught-up', throughBlock: height + 1, blocksBehind: 0,
+        finalized: height + 1, blockHash: nextHash });
     assert.equal(await persist(verified), false);
     assert.equal(await count('ordinary_registration_ranges'), 2);
     assert.equal(await count('ordinary_nft_ranges'), 0);

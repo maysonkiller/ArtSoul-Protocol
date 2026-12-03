@@ -1,5 +1,11 @@
 # November 25 release decisions
 
+## December 2 amendment — public testnet entry
+
+The founder chose a direct public invitation after release acceptance. An artist, collector or collection author may enter from the website without applying for a place, receiving a private assignment or waiting through a scheduled pilot week. The team may observe sessions and invite feedback throughout the public test. Mainnet preparation can continue in parallel.
+
+Before inviting people to use the full product, verify the ordinary artwork and advertised collection journeys on the hosted Base Sepolia release. Record current issuer routing, continuously indexed provenance, refunds, tested devices, support and the release decision. A contract rehearsal, browser-local collection draft or approved launch format alone does not establish a working public release. The [release register](../testnet/CONTROLLED_BETA_ENTRY.md#open-public-testnet-entry) and [public status page](https://artsoulprotocol.com/docs-protocol#public-testnet) track this boundary. Mainnet release and real-funds review remain separate decisions.
+
 ## Testnet rehearsal and production custody
 
 Use fresh instances of the replacement auction engine and its paired NFT in Base Sepolia. Reuse the existing test wallets where their address, network, custody role and current access can be established. Keep the old deployment and its data available. Confirm the new pair, both directions of the binding, all constructor values and the deployment receipt before routing public writes to it. Choose and verify the new production wallets separately before any Base mainnet deployment. A test receipt authorizes no production operation.

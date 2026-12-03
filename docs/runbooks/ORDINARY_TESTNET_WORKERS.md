@@ -1,0 +1,50 @@
+# Ordinary auction testnet workers
+
+The [PM2 profile](../../scripts/ordinary-indexer/ecosystem.config.cjs) runs the existing [finalized-history worker](../../scripts/sync-ordinary-history.mjs) in two modes on Base Sepolia (84532). It watches the [reviewed Core and NFT](../testnet/ordinary-auction-1-settlement.json) and uses the public Base and PublicNode RPC endpoints. Both processes are read-only on the blockchain. They only write evidence and checkpoints to the selected private test database.
+
+| PM2 process | First retained block | Records |
+| --- | ---: | --- |
+| `artsoul-ordinary-registrations` | 63,521,080 | Registered artwork, creator, metadata and the contiguous registration range |
+| `artsoul-ordinary-nfts` | 64,039,544 | NFT mints and transfers, settlements, proceeds, Core resales and the contiguous NFT range |
+
+These are the existing rehearsal origins. A fresh store starts at the same reviewed predecessor hashes. After a restart each process reads its own last commit and checks that its predecessor, issuing contracts and evidence agree. The two test workers use distinct names and do not write to the prototype's public checkpoint. Bids, unclosed auctions and deposit refunds require their own event coverage before the public site can claim to display them.
+
+## Provision the rehearsal store
+
+1. Use the reviewed release directory on the test host with its locked dependencies installed. Keep the currently running prototype release in place. The existing host had Node 22.23.4 and PM2 7.0.1 on December 2.
+2. Select the destination for continuous intake. The founder selected the private ArtSoul Supabase schema for the bounded rehearsal import. The same private tables can serve the worker and the website's service-only projection when continuous intake is enabled. A separate database is also suitable for a rehearsal and needs its own read path if it is to serve the website. Install indexer migrations 018, 020, 022, 023, 024 and 025 in the selected store. Its worker login needs full visibility of the private ordinary evidence tables and permission to append rows. A read-only password, a Supabase browser credential or a role filtered by row-level security cannot run this worker. The preview uses a read-only transaction with row security disabled to detect insufficient visibility. Keep these tables closed to browser roles.
+3. Use the host's secret installation mechanism to put a single PostgreSQL connection URI for that store in `/etc/artsoul/ordinary-base-sepolia/database-url`, readable only by the service account. Specify its database name and `sslmode=verify-full`. Install the database CA or provide its trusted CA file when needed. The protected file takes precedence over inherited database variables. Avoid entering the URI in shell history or placing it in the PM2 configuration.
+
+On December 2 the existing process and its two operational environment files had the prototype database and Base RPC settings. They had none of the dedicated ordinary database URL, two ordinary RPC variables or ordinary range size. The dedicated database file was absent. The PM2 profile supplies both public RPCs and both pacing settings. It never falls back to the prototype database or its RPC credentials.
+
+## Read-only preflight
+
+From the reviewed release directory, run the following with the service account.
+
+```sh
+node scripts/ordinary-indexer/check.cjs --status
+node scripts/ordinary-indexer/check.cjs --preview-next
+```
+
+Status compares each private cursor with the finalized headers returned by both nodes. An empty store reports `uninitialized`, a historical cursor reports `behind` and includes `blocksBehind`. Preview reads the next bounded interval from each stream and rechecks the stored checkpoint without saving anything. The outputs identify the issuer, stream, block and observation time. Resolve database permission, issuer, origin or provider disagreements before starting continuous writes.
+
+## Start, observe and stop
+
+```sh
+pm2 start scripts/ordinary-indexer/ecosystem.config.cjs
+pm2 logs artsoul-ordinary-registrations --out --lines 2 --nostream --raw
+pm2 logs artsoul-ordinary-nfts --out --lines 2 --nostream --raw
+node scripts/ordinary-indexer/check.cjs --ready
+```
+
+Each stream uses one database connection, batches at most 500 blocks, spaces its requests to each RPC and waits ten seconds between catch-up batches. Once caught up, it checks once per minute. Documented HTTP throttling honors Retry-After. Temporary transport failures back off. An invalid origin, a missing credential or contradictory evidence stops that process with exit 78. PM2 leaves it stopped for inspection. Regular process crashes can restart and resume at the last committed range.
+
+Readiness requires a caught-up cursor and a successful observation made in the preceding 120 seconds by the PID currently running that stream. Its hash and height must agree with the database read. A new process, a stale log or an old success from a reused name cannot pass the check. The command exits unsuccessfully until both streams meet these conditions. PM2's restart, stop and single-process selection apply only to the named configuration. [PM2 configuration](https://pm2.keymetrics.io/docs/usage/application-declaration/) · [PM2 restart policies](https://pm2.keymetrics.io/docs/usage/restart-strategies/)
+
+```sh
+pm2 restart scripts/ordinary-indexer/ecosystem.config.cjs --only artsoul-ordinary-registrations
+pm2 restart scripts/ordinary-indexer/ecosystem.config.cjs --only artsoul-ordinary-nfts
+pm2 stop scripts/ordinary-indexer/ecosystem.config.cjs
+```
+
+Stopping both processes preserves all committed evidence. A subsequent start resumes both original cursors. Persist the intended PM2 startup list only after checking that its other services are in their expected state. Publishing status on the website requires the public adapter to read the accepted issuer and both real checkpoints. A one-off preview or an “online” PM2 label alone does not establish public readiness. [Website and contract checks](OPEN_TESTNET_CAPABILITIES.md)

@@ -219,6 +219,11 @@ export function parseDraft(raw) {
         ...data.utilities.flatMap(u => [u.id, u.label, u.enforcement, u.description, u.contractAddress]),
         ...data.creatorEarnings.recipients.map(r => r.address)];
     if (strings.some(value => typeof value !== 'string' || value.length > 20000)) throw new Error('Malformed draft fields.');
+    if (data.deploymentReview !== undefined && (!record(data.deploymentReview) ||
+        ['symbol', 'creator', 'royaltyReceiver'].some(field => data.deploymentReview[field] !== undefined &&
+            (typeof data.deploymentReview[field] !== 'string' || data.deploymentReview[field].length > 160)))) {
+        throw new Error('Malformed deployment review fields.');
+    }
     for (const phase of data.phases) {
         if (phase.reservation === undefined) continue;
         if (!record(phase.reservation) || ['mintPriceEth', 'redemptionHours'].some(key =>
@@ -432,7 +437,10 @@ export function reviewConfig(config) {
                 'A separate Forge can atomically burn 2–32 owned and approved inputs from this collection and mint one output. Its recipe, output metadata and receiver configuration must be reviewed and wired before launch lock. No Genesis right is created.'
             ]
         },
-        deploymentBlockers: [
+        deploymentBlockers: supportsPhaseCallReview(config) ? [
+            'This collection has no verified Base Sepolia deployment linked to the public site.',
+            'Before opening, verify the deployed contract and its treasury, lock the reviewed phases and check the first paid mint in the public catalog.'
+        ] : [
             'No verified Collection Launch deployment is configured for this page.',
             'Verify the deployed contract, constructor settings and original configuration lock before opening the launch.',
             firstWork

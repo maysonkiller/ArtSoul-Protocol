@@ -414,6 +414,10 @@ describe('Browser wallet actions on the selected ordinary issuer', function () {
             assert.equal((await f.provider.getTransaction(paidZero)).value, 0n);
             assert.equal(await f.nft.ownerOf(2), buyer.address);
             const expectedCredit = ethers.parseEther('0.01') - 1n;
+            const { readProfileCredit, withdrawProfileCredit } = await import('../src/features/profile/ordinary-credit.js');
+            const profileQuote = await readProfileCredit(f.adapter, f.window.ethereum, buyer.address);
+            assert.equal(profileQuote.expectedCreditWei, expectedCredit.toString());
+            assert.equal(profileQuote.amount, ethers.formatEther(expectedCredit));
             const creditScope = { expectedCoreAddress: f.core.target, expectedNftAddress: f.nft.target,
                 expectedWallet: buyer.address, expectedChainId: 84532, expectedCreditWei: expectedCredit.toString() };
             const otherIssuer = { ...creditScope, expectedCoreAddress: artist.address };
@@ -422,11 +426,17 @@ describe('Browser wallet actions on the selected ordinary issuer', function () {
             await assert.rejects(f.adapter.getPendingWithdrawal(buyer.address, otherIssuer), /issuing contract pair/);
             await assert.rejects(f.adapter.withdraw(otherIssuer), /issuing contract pair/);
             await assert.rejects(f.adapter.withdraw({ ...creditScope, expectedCreditWei: '1' }), /withdrawable credit/);
-            const withdrawal = await f.provider.getTransaction(await f.adapter.withdraw(creditScope));
+            await assert.rejects(withdrawProfileCredit(f.adapter, f.window.ethereum, artist.address, profileQuote, () => true), /Check the current credit/);
+            await assert.rejects(withdrawProfileCredit(f.adapter, f.window.ethereum, buyer.address, profileQuote, () => false), /connected profile/);
+            const switched = {request: args => args.method === 'eth_chainId' ? '0x1' : f.window.ethereum.request(args)};
+            await assert.rejects(withdrawProfileCredit(f.adapter, switched, buyer.address, profileQuote, () => true), /Base Sepolia/);
+            assert.equal(await f.core.credits(buyer.address), expectedCredit);
+            const withdrawal = await f.provider.getTransaction(await withdrawProfileCredit(f.adapter, f.window.ethereum, buyer.address, profileQuote, () => true));
             assert.equal(withdrawal.from, buyer.address);
             assert.equal(withdrawal.to, f.core.target);
             assert.equal(f.core.interface.parseTransaction(withdrawal).name, 'withdraw');
             assert.equal(await f.core.credits(buyer.address), 0n);
+            assert.equal((await readProfileCredit(f.adapter, f.window.ethereum, buyer.address)).expectedCreditWei, '0');
             await assert.rejects(f.adapter.withdraw(creditScope), /withdrawable credit/);
 
             await mine(f.core.connect(artist).registerArtwork('ipfs://settlement-deadline'));

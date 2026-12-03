@@ -229,6 +229,7 @@ const ORDINARY_CORE_ABI = [
     'function settleAuction(uint256) payable returns (uint256)',
     'function finalizeDefault(uint256)',
     'function credits(address) view returns (uint256)',
+    'event CreditWithdrawn(address indexed creditor,uint256 amount)',
     'function withdraw()',
     'event ArtworkRegistered(uint256 indexed artworkId,address indexed creator,string metadataURI)',
     'event AuctionOpened(uint256 indexed auctionId,uint256 indexed artworkId,uint256 startPrice,uint256 end)',
@@ -828,9 +829,18 @@ class ArtSoulContracts {
         }
         await this.assertExpectedWallet(options);
         this.checkWalletIssuer(options, core, true);
+        if (options.isCurrent && !options.isCurrent()) throw new Error('The credit review expired. Check your credit again.');
+        const ordinary = Boolean(this.ordinaryIssuer);
         const tx = await core.withdraw();
         console.log('Withdrawing pending funds...', tx.hash);
         const receipt = await this.waitForConfirmedTransaction(tx);
+        if (ordinary) {
+            const paid = await this.waitForEvent(receipt, 'CreditWithdrawn', core);
+            if (paid?.args?.creditor?.toLowerCase() !== options.expectedWallet.toLowerCase() || !(paid.args.amount > 0n)) {
+                throw Object.assign(new Error('The transaction was confirmed, but its withdrawal could not be verified. Check the receipt.'),
+                    { transactionHash: receipt.hash || tx.hash });
+            }
+        }
         return receipt.hash || tx.hash;
     }
 

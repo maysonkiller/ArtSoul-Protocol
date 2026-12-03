@@ -6,8 +6,7 @@ Last updated: 2026-05-31
 > validation period and is not the operating authority for a new test window.
 > Ethereum Sepolia is now legacy read-only, several readiness statements below
 > have been superseded, and hard-coded auction reservations are no longer valid.
-> Use [`CONTROLLED_BETA_ENTRY.md`](CONTROLLED_BETA_ENTRY.md) for current entry
-> gates and [`TESTER_GUIDE.md`](TESTER_GUIDE.md) during an approved window.
+> Check the [current release decision](CONTROLLED_BETA_ENTRY.md#open-public-testnet-entry) and [public testnet access](https://artsoulprotocol.com/docs-protocol#public-testnet). The [tester guide](TESTER_GUIDE.md) explains how to participate.
 
 ## Purpose
 

@@ -1,0 +1,55 @@
+# Public testnet capability check
+
+The December 2, 2026 checks below used the ordinary public website and read-only requests. The [entry decision](../testnet/CONTROLLED_BETA_ENTRY.md) governs when to invite participants. The approved entry is open to everyone once the advertised journeys work.
+
+## What a visitor could reach
+
+| Journey | Observation on December 2 | Evidence still needed for the public launch |
+| --- | --- | --- |
+| Explore and view media | Home, gallery, profile, artwork detail, upload, collection builder and protocol help all returned HTTP 200. The normal gallery returned 38 Base Sepolia works and one historic Ethereum Sepolia work. Three cards were labelled audio and two video. One file of each type returned HTTP 200, the expected media type and byte-range support. | In a browser, follow a gallery card from the new issuing pair. Check playback, pause, mute and the timer on the actual device. Serving a file does not exercise playback or wallet sign-in. |
+| Publish an artwork, bid, settle and see the NFT | The rehearsal recorded a real new-pair sale. A visitor opening the ordinary artwork 1 link saw the earlier registration starting `0x04d68c`. Both pairs have an artwork 1. The public upload page selected the older Core. | Serve the accepted pair in the browser, show the selected issuer in wallet review and persist its receipts. From the gallery open its card and inspect the creator, First Collector, current owner and sale. Keep previously shared links attached to their original registration. |
+| Withdraw or receive a refund | Auction 1 returned the winner's 0.009 test ETH surplus. Auction 2 delivered 0.01 test ETH directly to its outbid collector. Those transactions used the new Core through the rehearsal. The artwork wallet forms in the reviewed checkout remain restricted to the prototype. | Exercise the normal wallet forms against the new issuer. Keep withdrawals against an older Core available to its original creditors, including after switching the active publishing contract. [Receipts and methods](../testnet/ORDINARY_MARKET_REHEARSAL_2026-11-25.md) |
+| Launch a collection | The publicly served builder displayed “Local draft / Unpublished” and “Publish unavailable.” It supports planning first-work and edition auctions. A creator can save a draft locally. | Publish each offered format from the website on Base Sepolia. Confirm the phase terms, payment, issuance and collectible on the public buyer and owner views. [Collection implementation and receipt checks](../canon/CHANGELOG_2026-09-20_COLLECTION_LAUNCH.md) |
+| Use a free allowlist or buy a reserved mint place | Draft terms distinguish a free allowlist from a paid place. A paid place has a published mint price, an escrow and one optional resale window. The draft screen does not issue a place. | For each advertised option, use its deployed testnet configuration. Verify redemption by an eligible buyer. For a paid place also verify the purchase, resale, refund and expiry paths against the published terms. |
+
+On the same release, check the following visitor actions before advertising them:
+
+| Action | Acceptance evidence |
+| --- | --- |
+| Sign in and publish | A new creator connects a test wallet, saves a profile, returns from their wallet and publishes one work. Refresh and switch accounts once to confirm that the original creator retains it. Record the work URL and registration receipt. |
+| Resell or transfer a settled NFT | The current owner lists, a different wallet buys, both see the same sale and the correct proceeds, and the First Collector remains identifiable. Verify a direct gift as an ownership change. The rehearsal covered these distinctions locally. A public paid resale still needs a buyer and seller. |
+| Support an artist | Verify the recipient, amount and network in the offered wallet path before sending test ETH. Compare the receipt, creator balance change and any history the site promises. Confirm the original creator receives support after the work changes hands. |
+| Get help and report a problem | An unsigned visitor can find support. A reporter can submit through the offered route and an authorized moderator can find the case. Verify that complaint details and staff controls are private. Test account switching and mobile playback on the same build. |
+
+ArtSoul Genesis is a mainnet-only release. The public invitation should describe testnet activity and test ETH. Testnet activity creates no Genesis entitlement.
+
+On December 2, the Base and PublicNode RPCs agreed on the candidate's state at [finalized block 66,469,006](https://sepolia.basescan.org/block/66469006), hash `0xb84b1096f7974aa6d401f30500627cf47cc72b9c2196ca5e0869628b9ecfc332`. It held two registered works, two auctions and one minted NFT. Token 1's transfer counter was zero. Keep these rehearsal counts separate from visitor demand or paid resale evidence.
+
+The local EVM suite for the two collection auction formats and mint-place escrow passed all 37 tests on December 2. They exercise phase locks, bidding, collection pricing, minting, reservation resale, expiry and refunds. Public fulfillment requires separate Base Sepolia receipts and website observations.
+
+## Hosting and contract routing
+
+At 13:00 UTC, the apex domain resolved in Vercel to the ready production deployment `dpl_4NCN8RjfEqxmf4XBfyZ6GjrMyJdn`, commit `0b2d55d530ac7a730ecd069bbda41946862af7a6`, in `dub1` (Dublin). The unscoped public indexer reported Base Sepolia healthy and Ethereum Sepolia stopped by design. The issuer-specific response did not identify a live worker for the new Core. A healthy response for the existing chain cannot establish that the replacement pair is being indexed.
+
+A read-only inspection on the indexer host found checkout `5529973e41b29ca6ed62662c2e8fae17242bda2f` on `main`. PM2 listed the existing `artsoul-base-sepolia` process online for 17 days, with zero restarts over its current run, and `artsoul-eth-sepolia` stopped. No additional issuer worker was listed in PM2. The website and the worker are deployed separately.
+
+The [ordinary testnet workers](ORDINARY_TESTNET_WORKERS.md) can rehearse registrations and NFT history in an isolated private store. The readiness check compares both stored cursors to finalized Base Sepolia blocks and requires a fresh observation from each running process.
+
+| Base Sepolia use | Core | NFT |
+| --- | --- | --- |
+| Served upload configuration | `0x43368f7E2d5f11f4B7E11928D66d3f4A5a4E4ceF` | `0xf061f70503c37Cf2196A28F4785E524D0Fb32538` |
+| Finalized ordinary-auction rehearsal | `0xc4b756b6e3714e4bab6e7dd4965400f390403cd2` | `0x810dd5459c9cc5d82f13f8d52545a654ec0bbe4c` |
+
+Rerun the release check from the checkout for the release being assessed. Supplying an HTTPS origin tests a preview. Omitting it tests the public domain.
+
+```sh
+node scripts/check-public-pilot-routing.mjs --discovery
+```
+
+The four original checks inspect the served browser contract configuration, current issuer checkpoint, known paid artwork and its public provenance. A read-only registration view can work before any wallet writes switch.
+
+The optional fifth check follows the gallery's default, unfiltered “All” view. It checks the served gallery entry and reads the `receipt_catalog` field of the ordinary 200-row response. This identifies the issuing pair for the separate **Base Sepolia registrations** list. The gallery loads its visible records through `/api/public/artworks?view=registration_receipts`. The check uses the website's list reader and link builder, opens the first visible work with both contract addresses in its URL, and compares its public detail receipt with the listed creator, transaction, log position and mint information. Historical cards can keep the same numeric artwork IDs.
+
+At 22:26 UTC on December 2 the production domain matched zero of the five checks. Its served gallery entry did not include the registration view. Its public issuer status, scoped artwork and provenance also failed to match the reviewed pair, and its published configuration differed from the candidate. A successful discovery check alone establishes that a visitor can read a registration. Signing a transaction and confirming complete ownership history have their own acceptance checks.
+
+Deploy the issuer-aware website and API together on a preview. Configure continuous indexing for the accepted pair with its own checkpoint and verify it advances on the hosted worker. Preserve historical rows, URLs, pending withdrawals and the existing worker while validating the new route. Exercise wallet writes, collections and media in that preview. After production promotion, rerun the public check and verify the same journeys from the public origin before announcing them. [Worker monitoring](A9_INFRA_COST_MONITORING.md) · [Participant guide](../testnet/TESTER_GUIDE.md)

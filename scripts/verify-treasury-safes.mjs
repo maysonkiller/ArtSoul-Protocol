@@ -190,8 +190,24 @@ export function readRpc(url) {
             method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(10000)
         });
-        check(res.ok, 'RPC HTTP failure on ' + method);
+        if (!res.ok) {
+            const error = new VerificationError('RPC HTTP failure on ' + method);
+            error.retryable = [408, 425, 429, 500, 502, 503, 504].includes(res.status);
+            const after = res.headers.get('retry-after');
+            if (after) {
+                const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+                if (ms > 2147483647) error.retryable = false;
+                else if (Number.isFinite(ms) && ms > 0) error.retryAfterMs = ms;
+            }
+            throw error;
+        }
         const body = await res.json();
+        if (body?.id === 1 && body.jsonrpc === '2.0' && body.error &&
+            (body.error.code === 429 || (body.error.code === -32005 && /rate|throttl|requests per/i.test(body.error.message)))) {
+            const error = new VerificationError('RPC rate limit on ' + method);
+            error.retryable = true;
+            throw error;
+        }
         check(body?.id === 1 && body.jsonrpc === '2.0' && body.result != null && !body.error, 'RPC read failed on ' + method);
         return body.result;
     };

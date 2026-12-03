@@ -125,6 +125,10 @@ test('rewind events, cursor, hashes and media revision atomically (isolated Post
   const migrations = [...read('src/indexer/setup-database.sql').matchAll(/^\\i (.+)$/gm)].map(match => match[1].trim());
   for (const migration of migrations) await pool.query(read(migration));
   async function checkHistory() {
+    await t.test('ordinary public receipts require covered registration and a matching mint and respect moderation', async () => {
+      const { checkOrdinaryPublicReceipts } = await import('./helpers/ordinary-public-postgres.mjs');
+      await checkOrdinaryPublicReceipts(pool);
+    });
     await t.test('ordinary registration ranges resume independently of mints and serialize overlapping intake', async () => {
       const { checkRegistrationRangeIntake } = await import('./helpers/ordinary-registration-postgres.mjs');
       await checkRegistrationRangeIntake(pool);
@@ -134,6 +138,11 @@ test('rewind events, cursor, hashes and media revision atomically (isolated Post
         const { checkPublicRegistrationRanges } = await import('./helpers/ordinary-registration-postgres.mjs');
         evidence.publicRegistrationRanges = await checkPublicRegistrationRanges(pool);
         drill.diagnostic(JSON.stringify(evidence.publicRegistrationRanges));
+        if (process.env.ARTSOUL_TEST_LIVE_ORDINARY_RECEIPTS === '1') {
+          const { checkLiveOrdinaryPublicReceipts } = await import('./helpers/ordinary-public-postgres.mjs');
+          evidence.publicOrdinaryReceipts = await checkLiveOrdinaryPublicReceipts(pool);
+          drill.diagnostic(JSON.stringify(evidence.publicOrdinaryReceipts));
+        }
       });
     }
     await t.test('ordinary history resumes across mint, ownership transfer and empty blocks, and rolls back inconsistent ranges', async () => {

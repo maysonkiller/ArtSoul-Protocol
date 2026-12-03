@@ -2,7 +2,9 @@ import { React, createRoot } from './react-runtime.js';
 import { Field, LocalDraftNotice, NetworkLabel, PanelTitle, PhaseTable, UtilityList } from './collection-components.jsx';
 import { MintReservationTerms } from './mint-reservation-terms.jsx';
 import { CollectionScheduleField } from './collection-schedule-field.jsx';
+import { CollectionDeploymentWallet } from './collection-deployment-wallet.jsx';
 import { COLLECTION_NETWORKS } from '../config/collection-networks.js';
+import { rehearsalCore, rehearsalProtocolTreasury, rehearsalTreasuryReferenceBlock } from '../config/base-sepolia-rehearsal.js';
 import {
     changeDraftSupply, createAuctionMintDraft, createDraft, createFirstArtworkDraft, createMintReservationDraft, createOriginDraft, createPhase, ELIGIBILITY, hasFirstWorkMint, loadDraft,
     MAX_DRAFT_ITEMS, MECHANISMS, parseDraft, reservationPublicMint, reviewConfig, saveDraft, setsMintPrice, supportsPhaseCallReview, UNUSED_SUPPLY
@@ -36,12 +38,16 @@ function Builder() {
     const [draft, setDraft] = useState(initial.draft);
     const [step, setStep] = useState(0);
     const [message, setMessage] = useState(initial.message);
+    const [deploymentMessage, setDeploymentMessage] = useState('');
     const [savedJSON, setSavedJSON] = useState(JSON.stringify(initial.draft));
     const [previousDraft, setPreviousDraft] = useState(null);
     const importInput = useRef(null);
     const importSequence = useRef(0);
-    const dirty = JSON.stringify(draft) !== savedJSON;
+    const draftJson = JSON.stringify(draft);
+    const dirty = draftJson !== savedJSON;
     const review = reviewConfig(draft);
+
+    useEffect(() => setDeploymentMessage(''), [draft]);
 
     useEffect(() => {
         if (!dirty) return;
@@ -71,10 +77,14 @@ function Builder() {
         setMessage(description + ' Your previous working draft can be restored with Undo replacement. Browser storage changes only when you save.');
     }
 
+    function persistDraft() {
+        saveDraft(window.localStorage, draft);
+        setSavedJSON(draftJson);
+    }
+
     function save() {
         try {
-            saveDraft(window.localStorage, draft);
-            setSavedJSON(JSON.stringify(draft));
+            persistDraft();
             setMessage('Draft saved in this browser. Nothing has been published or deployed.');
         } catch {
             setMessage('Could not save this draft. Existing storage has not been changed. Export a JSON copy to keep your work.');
@@ -103,14 +113,18 @@ function Builder() {
         }
     }
 
-    async function exportPhaseCalls() {
+    async function exportContractReview(includeDeployment) {
         try {
-            const { preparePhaseCallReview } = await import('../features/collections/phase-call-review.js');
-            const calls = preparePhaseCallReview(JSON.stringify(draft));
-            downloadJson('artsoul-testnet-phase-calls.json', JSON.stringify(calls, null, 2));
-            setMessage('Testnet phase calls downloaded. Nothing was submitted to a wallet.');
+            const { prepareDeploymentReview, preparePhaseCallReview } = await import('../features/collections/phase-call-review.js');
+            const prepare = includeDeployment ? prepareDeploymentReview : preparePhaseCallReview;
+            const review = prepare(JSON.stringify(draft));
+            const filename = includeDeployment ? 'artsoul-collection-deployment-review.json' : 'artsoul-testnet-phase-calls.json';
+            downloadJson(filename, JSON.stringify(review, null, 2));
+            if (includeDeployment) setDeploymentMessage('Base Sepolia deployment review downloaded. The collection is still unpublished.');
+            else setMessage('Testnet phase calls downloaded. Nothing was submitted to a wallet.');
         } catch (error) {
-            setMessage(error.message || 'The phase calls could not be prepared.');
+            const showMessage = includeDeployment ? setDeploymentMessage : setMessage;
+            showMessage(error.message || 'The contract review could not be prepared.');
         }
     }
 
@@ -261,9 +275,27 @@ function Builder() {
                         <p className="launch-help">{review.contractCompatibility.compatible ? 'These draft settings fit the current local contract checks. Deployment and sale approval are still required.' : 'This draft needs changes before it can fit the current local contracts. Resolve the configuration items above and the limitations below.'}</p>
                         {review.contractCompatibility.findings.map((finding, index) => <p className="launch-finding" key={finding.code + ':' + index}>{finding.message}</p>)}
                         {review.contractCompatibility.compatible && supportsPhaseCallReview(draft) &&
-                            <button type="button" onClick={exportPhaseCalls}>Download testnet phase calls</button>}
+                            <button type="button" onClick={() => exportContractReview(false)}>Download testnet phase calls</button>}
                         <details className="launch-details"><summary>How the local contracts interpret these settings</summary>{review.contractCompatibility.notes.map(note => <p className="launch-finding" key={note}>{note}</p>)}</details>
                     </section>
+                    {review.contractCompatibility.compatible && supportsPhaseCallReview(draft) && <section className="launch-footer" aria-label="Prepare a testnet deployment">
+                        <h3>Prepare a testnet deployment</h3>
+                        <p className="launch-help">Save the constructor and phase settings for this collection on Base Sepolia. A signed deployment and a verified configuration lock are required before the public can mint.</p>
+                        <div className="launch-grid">
+                            <Field label="NFT symbol" maxLength={160} value={draft.deploymentReview?.symbol || ''} onChange={event => updateGroup('deploymentReview', 'symbol', event.target.value)} />
+                            <Field label="Creator wallet" spellCheck={false} value={draft.deploymentReview?.creator || ''} onChange={event => updateGroup('deploymentReview', 'creator', event.target.value)} hint="This address owns the collection settings and receives the creator’s share of sales." />
+                            {!hasFirstWorkMint(draft) && !draft.creatorEarnings.recipients.length &&
+                                <Field label="Royalty receiver" spellCheck={false} value={draft.deploymentReview?.royaltyReceiver || ''} onChange={event => updateGroup('deploymentReview', 'royaltyReceiver', event.target.value)} hint="The editions contract requires a receiver even when the declared royalty is zero." />}
+                        </div>
+                        <details className="launch-details"><summary>Review contract recipients</summary>
+                            <p className="launch-help">Marketplace registry <bdi>{rehearsalCore}</bdi></p>
+                            <p className="launch-help">Protocol treasury <bdi>{rehearsalProtocolTreasury}</bdi> · <a href={`https://sepolia.basescan.org/block/${rehearsalTreasuryReferenceBlock}`}>Verified block {rehearsalTreasuryReferenceBlock}</a></p>
+                            <p className="launch-help">Royalty {Number(draft.creatorEarnings.bps) / 100}% · {hasFirstWorkMint(draft) ? 'Paid to the creator wallet' : draft.creatorEarnings.recipients[0]?.address || draft.deploymentReview?.royaltyReceiver || 'Enter a receiver above'}</p>
+                        </details>
+                        <button type="button" onClick={() => exportContractReview(true)}>Download deployment review</button>
+                        <p role="status" className="launch-help">{deploymentMessage}</p>
+                        <CollectionDeploymentWallet key={draftJson} draftJson={draftJson} onSaveDraft={persistDraft} />
+                    </section>}
                     <details className="launch-details"><summary>Utility and financial declarations</summary><div className="launch-stack">
                         <UtilityList config={draft} />
                         <p className="launch-help">Imported utility, crafting, creator earnings and support fields are preserved in your export. This first draft editor does not activate them or verify their enforcement.</p>

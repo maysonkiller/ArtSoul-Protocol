@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Interface, ZeroAddress, keccak256 } from 'ethers';
 import { createFirstArtworkDraft } from '../src/features/collections/launch-config.js';
-import { expectedPhaseCommitment, preparePhaseCallReview } from '../src/features/collections/phase-call-review.js';
+import { expectedPhaseCommitment, prepareDeploymentReview, preparePhaseCallReview } from '../src/features/collections/phase-call-review.js';
 import { checkCollectionPhaseLock } from '../scripts/check-collection-phase-lock.mjs';
 
 function ready() {
@@ -30,6 +30,38 @@ test('phase call downloads preserve exact reserve, UTC times and reviewed format
         change(invalid);
         assert.throws(() => preparePhaseCallReview(JSON.stringify(invalid)));
     }
+});
+
+test('deployment review requires explicit author terms and accepts legacy drafts for phase review', () => {
+    const draft = ready();
+    draft.phases.forEach((phase, index) => {
+        const start = Date.UTC(new Date().getUTCFullYear() + 1, 0, index + 1);
+        phase.startAt = new Date(start).toISOString();
+        phase.endAt = new Date(start + 86400000).toISOString();
+    });
+    const prepare = () => prepareDeploymentReview(JSON.stringify(draft));
+    assert.ok(preparePhaseCallReview(JSON.stringify(draft)).lock);
+    assert.throws(prepare, /symbol/);
+    draft.deploymentReview = {symbol: 'ART', creator: ZeroAddress};
+    assert.throws(prepare, /non-zero creator/);
+    draft.deploymentReview.creator = '0x' + '1'.repeat(40);
+    assert.equal(prepare().status, 'unsigned-review');
+    delete draft.launchTemplate;
+    draft.phases[0].mechanism = 'uniform-auction';
+    draft.creatorEarnings.bps = 0;
+    assert.throws(prepare, /non-zero royalty receiver/);
+    const receiver = '0x' + '2'.repeat(40);
+    draft.creatorEarnings = {bps: 550, recipients: [{address: receiver, bps: 550}]};
+    draft.deploymentReview.royaltyReceiver = '0x' + '3'.repeat(40);
+    const inputs = Object.fromEntries(prepare().constructorInputs.map(({name, value}) => [name, value]));
+    assert.equal(inputs.royaltyReceiver_, receiver);
+    assert.equal(inputs.royaltyBps_, 550);
+    draft.phases[0].startAt = '2000-01-01T00:00:00Z';
+    assert.throws(prepare, /future opening time/);
+    draft.chainId = 8453;
+    assert.throws(prepare, /Base Sepolia/);
+    draft.deploymentReview = {symbol: {}};
+    assert.throws(prepare, /Malformed deployment review/);
 });
 
 test('two finalized nodes must identify the same original phase commitment on the reviewed collection', async () => {
