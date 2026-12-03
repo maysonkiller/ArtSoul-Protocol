@@ -318,4 +318,11 @@ function Builder() {
 
 const root = import.meta.hot?.data.root ?? createRoot(document.getElementById('app'));
 if (import.meta.hot) import.meta.hot.data.root = root;
-root.render(<Builder />);
+const buyerLink = new URLSearchParams(location.search);
+if (buyerLink.has('collection') || buyerLink.has('creation')) {
+    document.title = 'Collection auction | ArtSoul';
+    const Buyer = React.lazy(() => import('./collection-buyer.jsx'));
+    root.render(<React.Suspense fallback={<main className="launch-page" aria-busy="true">Loading collection…</main>}>
+        <Buyer issuer={buyerLink.get('collection')} creation={buyerLink.get('creation')} />
+    </React.Suspense>);
+} else root.render(<Builder />);

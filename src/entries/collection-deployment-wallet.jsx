@@ -1,22 +1,10 @@
 import { React } from './react-runtime.js';
 import { Field } from './collection-components.jsx';
+import { selectedCollectionWallet as selectedWallet, loadCollectionTemplate as loadTemplate } from '../features/collections/collection-wallet-provider.js';
 
 const { useEffect, useRef, useState } = React;
 const creationEnabled = import.meta.env.VITE_ARTSOUL_COLLECTION_REHEARSAL === 'true';
 const explorer = 'https://sepolia.basescan.org';
-
-async function selectedWallet() {
-    if (!await window.ensureWalletConnected?.()) throw new Error('Connect your creator wallet to review the deployment.');
-    const provider = await window.web3Modal?.getWalletProvider?.();
-    if (!provider?.request) throw new Error('Reconnect the selected wallet and try again.');
-    return (method, params) => window.requestArtSoulWalletProvider(provider, { method, params });
-}
-
-async function loadTemplate(name) {
-    const response = await fetch('/collection-templates/base-sepolia/' + name + '.json', { credentials: 'omit' });
-    if (!response.ok) throw new Error('The reviewed deployment artifact could not be loaded. Try again.');
-    return response.json();
-}
 
 export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
     const [stage, setStage] = useState(null);
@@ -161,6 +149,7 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
             <button type="button" disabled={busy} onClick={() => run(readPhases)}>Check phase progress</button>
             {stage.saved.phaseHash && <p><a href={explorer + '/tx/' + stage.saved.phaseHash}>View last phase transaction</a></p>}
             {phase && <p>{phase.index} of {stage.request.review.phases.length} phases recorded. {phase.status === 'locked' ? 'The on-chain configuration is locked. The contract follows its scheduled auction and mint conditions.' : ''}</p>}
+            {phase?.status === 'locked' && <p><a href={'/collection-builder?' + new URLSearchParams({collection: stage.saved.address, creation: stage.saved.hash})}>Open collector page</a></p>}
             {phase?.tx && <>
                 <p>{phase.status === 'lock' ? 'Lock both reviewed phases permanently. Collectors can interact with the contract at the scheduled times under the recorded terms.' :
                     `Next phase: ${stage.request.review.phases[phase.index].name}. Allocation ${stage.request.review.phases[phase.index].config.allocation}. Starts ${new Date(stage.request.review.phases[phase.index].config.start * 1000).toISOString()}.`}</p>

@@ -138,3 +138,11 @@ After checking the creation receipt, choose **Check phase progress**. The builde
 The rehearsal preview offers one wallet review at a time. Each zero-value call pins the creator nonce and is checked again before submission. After each confirmation, select **Check phase progress**. **Review permanent lock in wallet** is available only after both phases match. A locked configuration is read-only. Reopening the saved draft and checking its creation receipt recovers progress from the contract.
 
 Both formats passed creation, first phase, reload, second phase, lock and read-only recheck in an isolated browser/provider rehearsal. The local contract tests also settled and delivered the opening NFT. Public Base Sepolia funding, issuance and hosted catalog evidence remain separate release checks.
+
+### December 3 — collector access from a verified collection link
+
+After confirming the lock, creators can share **Open collector page**. A visitor can read the auction dates, reserve, remaining supply and public mint pricing without connecting a wallet. The page checks the creation receipt, reviewed template, creator, marketplace registry, protocol treasury and current locked phases on Base Sepolia. It supports the first-work auction and uniform-price edition auction.
+
+On the rehearsal release, a collector can review one funded bid, settle the opening after its deadline, claim a winning NFT, mint one public NFT at the settled price or withdraw an available credit. Each action displays the amount and asks for its own wallet confirmation. Returning to the link and reconnecting the same account recovers a pending transaction. Confirmation checks the transaction and its event in the canonical block. A mint receipt identifies the token, its paying First Collector and its Owner at confirmation.
+
+Both formats passed the creator-to-collector flow in desktop or mobile-viewport Chromium on a disposable EVM. The contract test also checks an outbid participant's full withdrawal. A searchable public catalog, funded Base Sepolia collections and acceptance on the hosted release remain open.

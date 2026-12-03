@@ -1,6 +1,6 @@
 import { Interface, formatEther, getAddress, getCreateAddress, id, keccak256, toQuantity } from 'ethers';
 import { rehearsalCore, rehearsalCoreHash, rehearsalProtocolTreasury } from '../../config/base-sepolia-rehearsal.js';
-import { reviewedCollectionRuntime } from '../../api/collection-frame-runtime.js';
+import { reviewedCollectionCode } from '../../api/collection-frame-runtime.js';
 import { prepareDeploymentReview } from './phase-call-review.js';
 
 const templates = {
@@ -10,11 +10,16 @@ const templates = {
 const registry = new Interface(['function protocolTreasury() view returns (address)']);
 const HASH = /^0x[0-9a-f]{64}$/i;
 
+export async function reviewedDeploymentArtifact(name, loadTemplate) {
+    const artifact = await loadTemplate(name);
+    if (!Object.hasOwn(templates, name) || id(JSON.stringify(artifact)) !== templates[name]) throw new Error('The deployment artifact differs from the reviewed build.');
+    return artifact;
+}
+
 export async function collectionDeploymentRequest(draftJson, loadTemplate) {
     // Historical drafts must still identify their creation receipt. Wallet preparation checks the current block time.
     const review = prepareDeploymentReview(draftJson, { checkOpeningTime: false });
-    const artifact = await loadTemplate(review.template);
-    if (id(JSON.stringify(artifact)) !== templates[review.template]) throw new Error('The deployment artifact differs from the reviewed build.');
+    const artifact = await reviewedDeploymentArtifact(review.template, loadTemplate);
     const abi = new Interface([artifact.constructor]);
     const data = artifact.bytecode + abi.encodeDeploy(review.constructorInputs.map(input => input.value)).slice(2);
     const sender = review.constructorInputs.find(input => input.name === 'creator_').value;
@@ -79,7 +84,7 @@ export async function checkCollectionCreation(request, nonce, hash, rpc) {
     const address = getCreateAddress({ from: request.tx.from, nonce });
     if (receipt.status !== '0x1' || !receipt.contractAddress || getAddress(receipt.contractAddress) !== address) throw new Error('Unexpected collection address in the creation receipt.');
     const runtime = await rpc('eth_getCode', [address, { blockHash: receipt.blockHash, requireCanonical: true }]);
-    const runtimeHash = reviewedCollectionRuntime(runtime);
-    if (!runtimeHash) throw new Error('The deployed code differs from the reviewed collection contracts.');
-    return { status: 'created', address, runtimeHash };
+    const matched = reviewedCollectionCode(runtime);
+    if (!matched) throw new Error('The deployed code differs from the reviewed collection contracts.');
+    return { status: 'created', address, runtimeHash: matched.hash, template: matched.name, blockHash: receipt.blockHash, blockNumber: receipt.blockNumber };
 }
