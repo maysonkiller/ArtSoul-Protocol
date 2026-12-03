@@ -3,6 +3,7 @@ import { rehearsalCore, rehearsalProtocolTreasury } from '../../config/base-sepo
 import { checkCollectionCreation, estimateTestGas, reviewedDeploymentArtifact } from './deployment-wallet.js';
 import { parseEth } from './launch-config.js';
 import { phaseTuple } from './phase-call-review.js';
+import { verifyAllowlistProof } from './allowlist.js';
 
 const stateTuple = 'tuple(uint32 capacity,uint32 consumed,uint256 bids,uint256 clearingPrice,bool closed,bool subscribed)';
 const abi = new Interface([
@@ -48,7 +49,24 @@ export async function readBuyerMarket(identity, rpc, account = null) {
     const at = { blockHash: block.hash, requireCanonical: true };
     const read = async (name, args = []) => abi.decodeFunctionResult(name, await rpc('eth_call', [{ to: identity.address, data: abi.encodeFunctionData(name, args) }, at]));
     const [code, [locked], [count], [forge], [paused]] = await Promise.all([rpc('eth_getCode', [identity.address, at]), read('configurationLocked'), read('phaseCount'), read('forge'), read('paused')]);
-    if (keccak256(code) !== identity.runtimeHash || !locked || count !== 2n || forge !== ZeroAddress) throw new Error('This collection has no supported, locked two-phase launch.');
+    if (keccak256(code) !== identity.runtimeHash || !locked || forge !== ZeroAddress) {
+        throw new Error('This collection has no supported, locked two-phase launch or standalone allowlist mint.');
+    }
+    const now = BigInt(block.timestamp);
+    if (count === 1n && identity.template === 'CollectionLaunch') {
+        const [[mint, sale], [firstCollector]] = await Promise.all([read('phase', [0]), read('collectionFirstCollector')]);
+        if (mint.kind !== 1n || !mint.enabled || mint.merkleRoot === ZeroHash || mint.priceSource !== 0n ||
+            mint.fallbackEnabled || mint.fallbackPrice !== 0n || mint.rollover || !mint.allocation || !mint.walletLimit ||
+            sale.capacity !== mint.allocation || sale.consumed > sale.capacity) throw new Error('This phase is not a fixed-price allowlist mint.');
+        const market = {allowlist: true, mint, sale, paused, now, at, firstCollector: firstCollector === ZeroAddress ? null : firstCollector,
+            minting: !paused && !sale.closed && now >= mint.start && now < mint.end && sale.consumed < sale.capacity};
+        if (account) {
+            const [[credits], [minted]] = await Promise.all([read('credits', [account]), read('phaseMints', [0, account])]);
+            Object.assign(market, {credits, minted});
+        }
+        return market;
+    }
+    if (count !== 2n) throw new Error('This collection has no supported, locked launch.');
     const [[opening, auction], [mint, sale], [firstCollector]] = await Promise.all([read('phase', [0]), read('phase', [1]), read('collectionFirstCollector')]);
     if (opening.kind !== (identity.firstWork ? 3n : 2n) || !opening.enabled || opening.walletLimit !== 1n ||
         opening.price <= 0n || opening.priceSource !== 0n || opening.fallbackEnabled || opening.merkleRoot !== ZeroHash ||
@@ -56,7 +74,6 @@ export async function readBuyerMarket(identity, rpc, account = null) {
         (identity.firstWork && (opening.allocation !== 1n || mint.allocation !== identity.supply - 1n))) {
         throw new Error('The locked phases use rules outside these public auction-to-mint formats.');
     }
-    const now = BigInt(block.timestamp);
     const market = { opening, auction, mint, sale, paused, now, at, firstCollector: firstCollector === ZeroAddress ? null : firstCollector,
         bidding: !paused && !auction.closed && now >= opening.start && now < opening.end,
         closing: !auction.closed && now >= opening.end,
@@ -68,21 +85,34 @@ export async function readBuyerMarket(identity, rpc, account = null) {
     return market;
 }
 
-export async function reviewBuyerAction(identity, action, bidText, account, rpc) {
+export function readAllowlistEntitlement(identity, market, account, record) {
+    if (!market.allowlist || !account || typeof market.minted !== 'bigint') throw new Error('Connect your wallet to check its allowlist proof.');
+    const {allowance, proof} = verifyAllowlistProof(record, {collection: identity.address, account, root: market.mint.merkleRoot, phaseId: 0});
+    const limit = allowance < market.mint.walletLimit ? allowance : market.mint.walletLimit;
+    const walletRemaining = limit > market.minted ? limit - market.minted : 0n;
+    const slots = market.sale.capacity - market.sale.consumed;
+    return {allowance, proof, remaining: walletRemaining < slots ? walletRemaining : slots};
+}
+
+export async function reviewBuyerAction(identity, action, bidText, account, rpc, allowlistProof) {
     const [selected] = await rpc('eth_accounts', []);
     if (!selected || getAddress(selected) !== account) throw new Error('The selected account changed. Connect the intended buyer and review again.');
     const market = await readBuyerMarket(identity, rpc, account);
     const { opening, auction, mint, bid, credits } = market;
     let value = 0n, amount = 0n, name, args;
-    if (action === 'bid' && market.bidding && !bid.sequence && !(identity.firstWork && account === identity.creator)) {
+    if (action === 'allowlist-mint' && market.allowlist && market.minting) {
+        const {allowance, proof, remaining} = readAllowlistEntitlement(identity, market, account, allowlistProof);
+        if (!remaining) throw new Error('Your allowance or the available mint allocation has been used.');
+        name = 'mintPhase'; args = [0, 1, allowance, proof, account]; amount = value = mint.price;
+    } else if (action === 'bid' && market.bidding && !bid.sequence && !(identity.firstWork && account === identity.creator)) {
         value = parseEth(bidText);
         if (value === null || value < opening.price) throw new Error('Enter a funded bid at or above the auction reserve.');
         name = 'bid'; args = [0]; amount = value;
     } else if (action === 'close' && market.closing) {
         name = 'finalizeAuction'; args = [0];
-    } else if (action === 'claim' && auction.closed && bid.winner && !bid.claimed) {
+    } else if (action === 'claim' && auction?.closed && bid.winner && !bid.claimed) {
         name = 'claimAuction'; args = [0, account]; amount = auction.clearingPrice;
-    } else if (action === 'mint' && market.minting && market.minted < mint.walletLimit) {
+    } else if (action === 'mint' && !market.allowlist && market.minting && market.minted < mint.walletLimit) {
         name = 'mintPhase'; args = [1, 1, 0, [], account]; amount = value = auction.clearingPrice;
     } else if (action === 'withdraw' && credits > 0n) {
         name = 'withdrawTo'; args = [account]; amount = credits;
@@ -90,12 +120,14 @@ export async function reviewBuyerAction(identity, action, bidText, account, rpc)
     const [confirmed, pending] = await Promise.all([rpc('eth_getTransactionCount', [account, market.at]), rpc('eth_getTransactionCount', [account, 'pending'])]);
     if (BigInt(confirmed) !== BigInt(pending)) throw new Error('Wait for your pending wallet transaction before reviewing another action.');
     const tx = { from: account, to: identity.address, chainId: chain, nonce: toQuantity(confirmed), value: toQuantity(value), data: abi.encodeFunctionData(name, args) };
-    return { tx, action, bidText, amount: amount.toString(), ...await estimateTestGas(tx, rpc) };
+    return { tx, action, bidText, ...(action === 'allowlist-mint' && {allowlistProof}), amount: amount.toString(), ...await estimateTestGas(tx, rpc) };
 }
 
 export async function submitBuyerAction(identity, previous, rpc, beforeRequest) {
-    const next = await reviewBuyerAction(identity, previous.action, previous.bidText, previous.tx.from, rpc);
+    const next = await reviewBuyerAction(identity, previous.action, previous.bidText, previous.tx.from, rpc, previous.allowlistProof);
     if (JSON.stringify(next.tx) !== JSON.stringify(previous.tx) || next.amount !== previous.amount) throw new Error('The wallet or collection terms changed. Review the current action again.');
+    const [accounts, chainId] = await Promise.all([rpc('eth_accounts', []), rpc('eth_chainId', [])]);
+    if (!accounts[0] || getAddress(accounts[0]) !== next.tx.from || BigInt(chainId) !== 84532n) throw new Error('The wallet or network changed. Connect the intended buyer and review again.');
     beforeRequest();
     const hash = await rpc('eth_sendTransaction', [next.tx]);
     if (!HASH.test(hash)) throw new Error('Check wallet activity for the submitted transaction hash.');
@@ -116,16 +148,16 @@ export async function confirmBuyerAction(identity, plan, hash, rpc) {
         tx.input.toLowerCase() !== plan.tx.data.toLowerCase()) throw new Error('This receipt does not match your reviewed transaction.');
     if (receipt.status === '0x0') return { status: 'reverted' };
     const account = plan.tx.from, amount = BigInt(plan.amount);
-    const names = { bid:'BidPlaced', close:'AuctionFinalized', claim:'CollectionMinted', mint:'CollectionMinted', withdraw:'CreditWithdrawn' };
+    const names = { bid:'BidPlaced', close:'AuctionFinalized', claim:'CollectionMinted', mint:'CollectionMinted', 'allowlist-mint':'CollectionMinted', withdraw:'CreditWithdrawn' };
     const event = abi.getEvent(names[plan.action]);
     const matches = receipt.logs.filter(log => !log.removed && log.address.toLowerCase() === identity.address.toLowerCase() && log.topics[0] === event.topicHash);
     if (receipt.status !== '0x1' || matches.length !== 1) throw new Error('The receipt is missing the expected collection event.');
     const args = abi.decodeEventLog(event, matches[0].data, matches[0].topics);
-    const mint = plan.action === 'claim' || plan.action === 'mint';
+    const mint = ['claim', 'mint', 'allowlist-mint'].includes(plan.action);
     if ((plan.action === 'bid' && (args.phaseId !== 0n || args.bidder !== account || args.amount !== amount)) ||
         (plan.action === 'close' && args.phaseId !== 0n) ||
         (plan.action === 'withdraw' && (args.payee !== account || args.recipient !== account || args.amount < amount)) ||
-        (mint && (args.phaseId !== (plan.action === 'claim' ? 0n : 1n) || args.payer !== account || args.recipient !== account ||
+        (mint && (args.phaseId !== (plan.action === 'mint' ? 1n : 0n) || args.payer !== account || args.recipient !== account ||
             args.quantity !== 1n || args.unitPrice !== amount))) throw new Error('The collection event does not match your reviewed payment or recipient.');
     if (!mint) return { status: 'confirmed' };
     const at = { blockHash: receipt.blockHash, requireCanonical: true };

@@ -1,15 +1,18 @@
 import { React } from './react-runtime.js';
+import { formatEther } from 'ethers';
 import { Field } from './collection-components.jsx';
 import { selectedCollectionWallet as selectedWallet, loadCollectionTemplate as loadTemplate } from '../features/collections/collection-wallet-provider.js';
+import { individualAllowlistProof } from '../features/collections/allowlist.js';
 
 const { useEffect, useRef, useState } = React;
 const creationEnabled = import.meta.env.VITE_ARTSOUL_COLLECTION_REHEARSAL === 'true';
 const explorer = 'https://sepolia.basescan.org';
 
-export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
+export function CollectionDeploymentWallet({ draftJson, onSaveDraft, onDownload }) {
     const [stage, setStage] = useState(null);
     const [message, setMessage] = useState('');
     const [hashInput, setHashInput] = useState('');
+    const [proofWallet, setProofWallet] = useState('');
     const [phase, setPhase] = useState(null);
     const [busy, setBusy] = useState(false);
     const guard = useRef(false);
@@ -83,10 +86,19 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
         });
     }
 
-    async function checkReceipt(api) {
-        const { request, saved } = stage;
-        const hash = (saved.hash || hashInput).trim();
-        const result = await api.checkCollectionCreation(request, saved.nonce, hash, await selectedWallet());
+    async function checkReceipt(api, recover = false) {
+        const request = stage?.request || await api.collectionDeploymentRequest(draftJson, loadTemplate);
+        const saved = stage?.saved;
+        const hash = (saved?.hash || hashInput).trim();
+        const rpc = await selectedWallet();
+        let nonce = saved?.nonce;
+        if (recover) {
+            if (!/^0x[0-9a-f]{64}$/i.test(hash)) throw new Error('Enter the original Base Sepolia creation transaction hash.');
+            const tx = await rpc('eth_getTransactionByHash', [hash]);
+            if (!tx) throw new Error('The original creation transaction could not be found.');
+            nonce = tx.nonce;
+        }
+        const result = await api.checkCollectionCreation(request, nonce, hash, rpc);
         if (result.status === 'pending') { setMessage('Waiting for the receipt. Check again after confirmation.'); return; }
         if (result.status === 'reverted') {
             localStorage.removeItem(request.key);
@@ -94,9 +106,18 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
             setMessage('The reviewed transaction reverted. You can get a fresh estimate.');
             return;
         }
-        const record = { ...saved, hash, address: result.address };
+        const boundRequest = api.bindCollectionAllowlist(request, result.address);
+        const record = { ...saved, nonce, hash, address: result.address };
         localStorage.setItem(request.key, JSON.stringify(record));
-        setStage({ request, saved: record, verified: true });
+        setStage({ request: boundRequest, saved: record, verified: true });
+    }
+
+    function downloadProof() {
+        try {
+            const proof = individualAllowlistProof(stage.request.manifest, proofWallet.trim());
+            onDownload('artsoul-mint-proof-' + proof.account + '.json', JSON.stringify(proof, null, 2));
+            setMessage('Individual proof downloaded. Send it to the matching wallet holder with the collector link.');
+        } catch (error) { setMessage(error.shortMessage || error.message); }
     }
 
     async function readPhases() {
@@ -126,6 +147,11 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
         <h3>Review with a test wallet</h3>
         <p className="launch-help">Check the creator account and get the network’s gas estimate. Creating the contract transfers 0 test ETH. Minting stays closed until its phases are configured and locked.</p>
         {!stage?.saved && <button type="button" disabled={busy} onClick={() => run(prepare)}>{stage ? 'Refresh gas estimate' : 'Review deployment and receipts'}</button>}
+        {!stage?.saved && JSON.parse(draftJson).launchTemplate === 'allowlist-mint' && <details className="launch-details">
+            <summary>Restore a previously created collection</summary>
+            <Field label="Original creation transaction hash" value={hashInput} onChange={event => setHashInput(event.target.value)} />
+            <button type="button" disabled={busy} onClick={() => run(api => checkReceipt(api, true))}>Verify original collection</button>
+        </details>}
         {stage?.estimate && <>
             <dl className="launch-definition">
                 <div><dt>Network</dt><dd>Base Sepolia (84532)</dd></div>
@@ -146,12 +172,24 @@ export function CollectionDeploymentWallet({ draftJson, onSaveDraft }) {
         </>}
         {stage?.verified && <section aria-label="Configure collection phases">
             <h4>Configure collection phases</h4>
+            {stage.request.manifest && <>
+                <p className="launch-note">The list includes {stage.request.manifest.members.length} wallets. Membership is free.
+                    Mint price per NFT is {formatEther(stage.request.review.phases[0].config.price)} test ETH. Root <bdi>{stage.request.manifest.root}</bdi>.</p>
+                <button type="button" onClick={() => onDownload('artsoul-allowlist-phase-review.json', JSON.stringify({
+                    collection: stage.saved.address, creation: stage.saved.hash, chainId: 84532, phases: stage.request.review.phases, lock: stage.request.review.lock
+                }, null, 2))}>Download collection phase review</button>
+            </>}
             <button type="button" disabled={busy} onClick={() => run(readPhases)}>Check phase progress</button>
             {stage.saved.phaseHash && <p><a href={explorer + '/tx/' + stage.saved.phaseHash}>View last phase transaction</a></p>}
-            {phase && <p>{phase.index} of {stage.request.review.phases.length} phases recorded. {phase.status === 'locked' ? 'The on-chain configuration is locked. The contract follows its scheduled auction and mint conditions.' : ''}</p>}
+            {phase && <p>{phase.index} of {stage.request.review.phases.length} phases recorded. {phase.status === 'locked' ? 'The on-chain configuration is locked. The contract follows its scheduled terms.' : ''}</p>}
             {phase?.status === 'locked' && <p><a href={'/collection-builder?' + new URLSearchParams({collection: stage.saved.address, creation: stage.saved.hash})}>Open collector page</a></p>}
+            {phase?.status === 'locked' && stage.request.manifest && <div className="launch-stack">
+                <button type="button" onClick={() => onDownload('artsoul-private-allowlist.json', JSON.stringify(stage.request.manifest, null, 2))}>Download private allowlist manifest</button>
+                <Field label="Member wallet for individual proof" value={proofWallet} spellCheck={false} onChange={event => setProofWallet(event.target.value)} />
+                <button type="button" onClick={downloadProof}>Download individual proof</button>
+            </div>}
             {phase?.tx && <>
-                <p>{phase.status === 'lock' ? 'Lock both reviewed phases permanently. Collectors can interact with the contract at the scheduled times under the recorded terms.' :
+                <p>{phase.status === 'lock' ? 'Lock the reviewed terms permanently. Collectors can interact with the contract at the scheduled times under the recorded terms.' :
                     `Next phase: ${stage.request.review.phases[phase.index].name}. Allocation ${stage.request.review.phases[phase.index].config.allocation}. Starts ${new Date(stage.request.review.phases[phase.index].config.start * 1000).toISOString()}.`}</p>
                 <p className="launch-help">This request sends 0 test ETH on Base Sepolia. The estimated execution fee is {phase.gasCost} test ETH. Review the final fee in your wallet.</p>
                 {creationEnabled && <button type="button" disabled={busy} onClick={() => run(submitPhase)}>

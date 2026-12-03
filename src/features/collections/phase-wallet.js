@@ -1,5 +1,5 @@
 import { Interface, ZeroAddress, getAddress, keccak256, toQuantity } from 'ethers';
-import { checkCollectionCreation, estimateTestGas } from './deployment-wallet.js';
+import { bindCollectionAllowlist, checkCollectionCreation, estimateTestGas } from './deployment-wallet.js';
 import { phaseTuple } from './phase-call-review.js';
 
 const launch = new Interface([
@@ -27,7 +27,7 @@ export async function reviewNextCollectionPhase(request, creation, rpc) {
         throw new Error('The selected wallet must be the current owner and the creator in the reviewed constructor.');
     }
     if (keccak256(code) !== deployed.runtimeHash || forge !== ZeroAddress) throw new Error('The collection code or forge setting differs from the reviewed deployment.');
-    const phases = request.review.phases;
+    const phases = bindCollectionAllowlist(request, address).review.phases;
     if (count > BigInt(phases.length) || (locked && count !== BigInt(phases.length))) throw new Error('The collection has a different number of phases. Configuration is unavailable.');
     const index = Number(count);
     const configs = await Promise.all(phases.slice(0, index).map((_, i) => read('phase', [i])));

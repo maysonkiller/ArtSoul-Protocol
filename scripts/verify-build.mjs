@@ -3,9 +3,24 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildVoicePhraseIndex } from './build-voice-phrase-index.mjs';
+import { reviewedDeploymentArtifact } from '../src/features/collections/deployment-wallet.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(root, 'dist');
+const templateDir = path.join(dist, 'collection-templates');
+const testnetTemplates = path.join(templateDir, 'base-sepolia');
+const approvedCollections = ['CollectionLaunch', 'PartnerFirstWorkLaunch'];
+const expectedFiles = approvedCollections.map(name => name + '.json');
+const templateNetworks = await readdir(templateDir);
+const bundledFiles = (await readdir(testnetTemplates)).sort();
+if (templateNetworks.length !== 1 || templateNetworks[0] !== 'base-sepolia' ||
+    bundledFiles.length !== expectedFiles.length || expectedFiles.some((file, index) => bundledFiles[index] !== file)) {
+    throw new Error('The public collection templates differ from the approved Base Sepolia release.');
+}
+for (const name of approvedCollections) {
+    await reviewedDeploymentArtifact(name, async requested =>
+        JSON.parse(await readFile(path.join(testnetTemplates, requested + '.json'), 'utf8')));
+}
 const voicePhrases = JSON.parse(await readFile(path.join(root, 'docs/audio/assistant-phrase-bank.json'), 'utf8'));
 const voiceManifest = JSON.parse(await readFile(path.join(root, 'public/audio/assistant/v1/manifest.json'), 'utf8'));
 const expectedVoiceIndex = await buildVoicePhraseIndex(voicePhrases, voiceManifest, dist);

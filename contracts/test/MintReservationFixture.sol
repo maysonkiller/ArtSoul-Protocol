@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {CollectionLaunch} from "../launch/CollectionLaunch.sol";
-import {MintReservationEscrow} from "../launch/MintReservationEscrow.sol";
+import {MintReservationEscrow} from "./MintReservationEscrow.sol";
 
 /// @dev Synthetic failure evidence for isolated Hardhat tests.
 contract MintReservationFixture is MintReservationEscrow {

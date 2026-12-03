@@ -1,13 +1,12 @@
 import { React, createRoot } from './react-runtime.js';
 import { Field, LocalDraftNotice, NetworkLabel, PanelTitle, PhaseTable, UtilityList } from './collection-components.jsx';
-import { MintReservationTerms } from './mint-reservation-terms.jsx';
 import { CollectionScheduleField } from './collection-schedule-field.jsx';
 import { CollectionDeploymentWallet } from './collection-deployment-wallet.jsx';
 import { COLLECTION_NETWORKS } from '../config/collection-networks.js';
 import { rehearsalCore, rehearsalProtocolTreasury, rehearsalTreasuryReferenceBlock } from '../config/base-sepolia-rehearsal.js';
 import {
-    changeDraftSupply, createAuctionMintDraft, createDraft, createFirstArtworkDraft, createMintReservationDraft, createOriginDraft, createPhase, ELIGIBILITY, hasFirstWorkMint, loadDraft,
-    MAX_DRAFT_ITEMS, MECHANISMS, parseDraft, reservationPublicMint, reviewConfig, saveDraft, setsMintPrice, supportsPhaseCallReview, UNUSED_SUPPLY
+    changeDraftSupply, createAllowlistMintDraft, createAuctionMintDraft, createDraft, createFirstArtworkDraft, createOriginDraft, createPhase, ELIGIBILITY, hasAllowlistMint, hasFirstWorkMint, isRetiredCollectionDraft, loadDraft,
+    ARCHIVED_DRAFT_KEY, MAX_DRAFT_ITEMS, MECHANISMS, parseDraft, reviewConfig, saveDraft, setsMintPrice, supportsPhaseCallReview, UNUSED_SUPPLY
 } from '../features/collections/launch-config.js';
 import '../features/collections/collections.css';
 import { ExplainedAction } from '../ui/explained-action.jsx';
@@ -40,12 +39,13 @@ function Builder() {
     const [message, setMessage] = useState(initial.message);
     const [deploymentMessage, setDeploymentMessage] = useState('');
     const [savedJSON, setSavedJSON] = useState(JSON.stringify(initial.draft));
+    const [hasArchive, setHasArchive] = useState(() => { try { return Boolean(localStorage.getItem(ARCHIVED_DRAFT_KEY)); } catch { return false; } });
     const [previousDraft, setPreviousDraft] = useState(null);
     const importInput = useRef(null);
     const importSequence = useRef(0);
     const draftJson = JSON.stringify(draft);
     const dirty = draftJson !== savedJSON;
-    const review = reviewConfig(draft);
+    const review = React.useMemo(() => reviewConfig(draft), [draft]);
 
     useEffect(() => setDeploymentMessage(''), [draft]);
 
@@ -66,7 +66,6 @@ function Builder() {
         setDraft(current => ({ ...current, phases: current.phases.map((phase, i) => {
             if (i !== index) return phase;
             const next = { ...phase, mechanism };
-            if (mechanism !== 'mint-reservation') delete next.reservation;
             return next;
         }) }));
     }
@@ -79,6 +78,7 @@ function Builder() {
 
     function persistDraft() {
         saveDraft(window.localStorage, draft);
+        setHasArchive(Boolean(localStorage.getItem(ARCHIVED_DRAFT_KEY)));
         setSavedJSON(draftJson);
     }
 
@@ -153,10 +153,31 @@ function Builder() {
         setMessage('Phase order changed. Review the schedule, price references, and unused supply destinations before saving.');
     }
 
+    async function importAllowlist(file) {
+        if (!file) return;
+        try {
+            if (file.size > 3000000) throw new Error('Choose a manifest smaller than 3 MB.');
+            const { readAllowlistManifest } = await import('../features/collections/allowlist.js');
+            const { memberText, collection, root } = readAllowlistManifest(await file.text());
+            setDraft(current => current !== draft ? current : { ...current, phases: current.phases.map(phase => ({
+                ...phase, eligibility: { ...phase.eligibility, memberText, manifestCollection: collection, manifestRoot: root }
+            })) });
+            setMessage('Verified the private list. Use the original creation transaction to restore its collection.');
+        } catch (error) { setMessage(error.shortMessage || error.message); }
+    }
+
     const phaseInput = (phase, index, key, label, options = {}, group) => <Field label={label} {...options}
         value={(group ? phase[group][key] : phase[key]) ?? ''}
         onChange={event => updatePhase(index, key, event.target.value, group)} />;
 
+    if (isRetiredCollectionDraft(draft)) return <main className="launch-page launch-stack">
+        <h1>Archived collection draft</h1><p>{draft.name || 'Untitled collection'}</p>
+        <p>This launch format has been retired. You can read and download the saved draft.</p>
+        <details><summary>View saved terms</summary><pre className="launch-archived-terms">{JSON.stringify(draft, null, 2)}</pre></details>
+        <div className="launch-actions"><button type="button" onClick={exportDraft}>Download original draft</button>
+            <button type="button" onClick={() => replaceDraft(createDraft(), 'New draft opened.')}>Start a separate draft</button></div>
+        <p role="status">{message}</p>
+    </main>;
     return <main className="launch-page">
         <div className="launch-topline">
             <a href="/upload">← Create a single artwork</a>
@@ -171,7 +192,7 @@ function Builder() {
             <div className="launch-actions" role="group" aria-label="Collection templates">
                 <button type="button" onClick={() => replaceDraft(createFirstArtworkDraft(), 'First artwork draft opened. The first sale sets one price for the remaining mints.')}>First artwork auction and public mint</button>
                 <button type="button" onClick={() => replaceDraft(createAuctionMintDraft(), 'Edition auction draft opened. When all auction units sell, the lowest winning bid sets the public mint price.')}>Edition auction then public mint</button>
-                <button type="button" onClick={() => replaceDraft(createMintReservationDraft(), 'Mint reservation draft opened. Set the price to mint with a place and the public mint price before bidding.')}>Auction mint reservations</button>
+                <button type="button" onClick={() => replaceDraft(createAllowlistMintDraft(), 'Enter the wallet list, each mint allowance and the mint price in Phases.')}>Free allowlist with a fixed mint price</button>
             </div>
             <details className="launch-details">
                 <summary>Manage drafts</summary>
@@ -179,6 +200,10 @@ function Builder() {
                     <button type="button" onClick={() => importInput.current?.click()} title="Open a previously downloaded collection draft">Open draft file</button>
                     <button type="button" onClick={exportDraft} title="Download a draft file to keep or open on another device">Download draft</button>
                     <button type="button" onClick={restore} title="Restore the last draft saved in this browser">Load saved draft</button>
+                    {hasArchive && <button type="button" onClick={() => {
+                        try { replaceDraft(parseDraft(localStorage.getItem(ARCHIVED_DRAFT_KEY)), 'Archived draft opened.'); }
+                        catch { setMessage('The archived draft could not be opened.'); }
+                    }}>Open archived draft</button>}
                     <button type="button" onClick={() => replaceDraft(createDraft(), 'Blank draft opened.')}>New draft</button>
                     <button type="button" onClick={() => replaceDraft(createOriginDraft(), 'Origin proposal opened. Supply, allocations, pricing and utility are proposals, not approved launch settings.')}>Origin proposal</button>
                     <input ref={importInput} type="file" accept="application/json,.json" aria-label="Import collection draft" hidden onChange={importDraft} />
@@ -232,7 +257,7 @@ function Builder() {
                             {phaseInput(phase, index, 'walletLimit', 'Per-wallet limit', { inputMode: 'numeric' })}
                             {['startAt', 'endAt'].map(key => <CollectionScheduleField key={key} label={key === 'startAt' ? 'Starts (UTC)' : 'Ends (UTC)'}
                                 value={phase[key]} onChange={value => updatePhase(index, key, value)} />)}
-                            {phaseInput(phase, index, 'priceEth', phase.mechanism === 'mint-reservation' ? 'Minimum bid for a place (ETH)' : setsMintPrice(phase) ? 'Auction reserve (ETH)' : 'Price (ETH)', { inputMode: 'decimal', hint: 'Exact decimal ETH, up to 18 places.' }, 'pricing')}
+                            {phaseInput(phase, index, 'priceEth', setsMintPrice(phase) ? 'Auction reserve (ETH)' : 'Mint price (ETH)', { inputMode: 'decimal', hint: 'Exact decimal ETH, up to 18 places.' }, 'pricing')}
                             <Field label="Or reference a previous auction"><select value={phase.pricing.sourcePhaseId} onChange={event => updatePhase(index, 'sourcePhaseId', event.target.value, 'pricing')}>
                                 <option value="">No price reference</option>
                                 {phase.pricing.sourcePhaseId && !draft.phases.slice(0, index).some(p => p.id === phase.pricing.sourcePhaseId && setsMintPrice(p)) && <option value={phase.pricing.sourcePhaseId}>Invalid or missing source — review required</option>}
@@ -243,19 +268,22 @@ function Builder() {
                         </div>
                         {phase.mechanism === 'first-artwork-auction' && <p className="launch-help">Each bidder funds one bid in full. Token #1 is reserved for the winning collector. The settled bid sets the price for the remaining mints.</p>}
                         {index === 0 && review.contractCompatibility.firstWorkArtifact && <p className="launch-help">If the auction gets no bids, the author can retry twice. Each retry shifts the public mint window with it. A third bidless auction cancels this launch. The author can request a new review 30 days after that auction ends.</p>}
-                        {phase.mechanism === 'mint-reservation' && <MintReservationTerms phase={phase}
-                            publicPriceEth={reservationPublicMint(draft.phases, index)?.pricing.priceEth}
-                            updateReservation={(key, value) => updatePhase(index, key, value, 'reservation')} />}
                         {phase.pricing.sourcePhaseId && <p className="launch-help">Leave the price field empty when referencing an auction. Minting stays closed until the auction establishes its price.</p>}
                         {phase.eligibility.kind !== 'public' && <div className="launch-stack launch-footer">
                             <p className="launch-help">{['merkle', 'wallet-allowlist'].includes(phase.eligibility.kind)
                                 ? 'Joining the allowlist is free. The phase price applies when an eligible wallet mints while supply lasts.'
                                 : 'Eligibility is a proposal until its proof path is verified. Selecting Genesis does not grant Genesis eligibility or change its allocation rules.'}</p>
-                            <div className="launch-grid">
+                            {hasAllowlistMint(draft) && <Field label="Allowlist wallets and mint allowances" hint="One wallet address and a whole allowance per line, separated by a comma. The draft includes this private list. Share individual proofs with members.">
+                                <textarea rows={5} value={phase.eligibility.memberText || ''} maxLength={70000} spellCheck={false} readOnly={Boolean(phase.eligibility.manifestCollection)}
+                                    onChange={event => updatePhase(index, 'memberText', event.target.value, 'eligibility')} />
+                            </Field>}
+                            {hasAllowlistMint(draft) && <Field label="Restore private allowlist manifest" type="file" accept=".json,application/json"
+                                onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; importAllowlist(file); }} />}
+                            {!hasAllowlistMint(draft) && <div className="launch-grid">
                                 {phaseInput(phase, index, 'chainId', 'Eligibility chain ID', { inputMode: 'numeric' }, 'eligibility')}
                                 {phaseInput(phase, index, 'contractAddress', 'Holder contract address', {}, 'eligibility')}
-                            </div>
-                            {phaseInput(phase, index, 'merkleRoot', 'Allowlist Merkle root', {}, 'eligibility')}
+                            </div>}
+                            {(!hasAllowlistMint(draft) || phase.eligibility.merkleRoot) && phaseInput(phase, index, 'merkleRoot', 'Allowlist Merkle root', {}, 'eligibility')}
                             <Field label="Eligibility proof and holder instructions"><textarea value={phase.eligibility.note} onChange={event => updatePhase(index, 'note', event.target.value, 'eligibility')} /></Field>
                         </div>}
                     </article>)}</div>
@@ -274,7 +302,7 @@ function Builder() {
                         {review.contractCompatibility.firstWorkArtifact && <p className="launch-help">This template uses the local <code>{review.contractCompatibility.firstWorkArtifact}</code> contract. Any author can use it. ArtSoul reviews Partner status and identity verification separately.</p>}
                         <p className="launch-help">{review.contractCompatibility.compatible ? 'These draft settings fit the current local contract checks. Deployment and sale approval are still required.' : 'This draft needs changes before it can fit the current local contracts. Resolve the configuration items above and the limitations below.'}</p>
                         {review.contractCompatibility.findings.map((finding, index) => <p className="launch-finding" key={finding.code + ':' + index}>{finding.message}</p>)}
-                        {review.contractCompatibility.compatible && supportsPhaseCallReview(draft) &&
+                        {review.contractCompatibility.compatible && supportsPhaseCallReview(draft) && !hasAllowlistMint(draft) &&
                             <button type="button" onClick={() => exportContractReview(false)}>Download testnet phase calls</button>}
                         <details className="launch-details"><summary>How the local contracts interpret these settings</summary>{review.contractCompatibility.notes.map(note => <p className="launch-finding" key={note}>{note}</p>)}</details>
                     </section>
@@ -294,7 +322,7 @@ function Builder() {
                         </details>
                         <button type="button" onClick={() => exportContractReview(true)}>Download deployment review</button>
                         <p role="status" className="launch-help">{deploymentMessage}</p>
-                        <CollectionDeploymentWallet key={draftJson} draftJson={draftJson} onSaveDraft={persistDraft} />
+                        <CollectionDeploymentWallet key={draftJson} draftJson={draftJson} onSaveDraft={persistDraft} onDownload={downloadJson} />
                     </section>}
                     <details className="launch-details"><summary>Utility and financial declarations</summary><div className="launch-stack">
                         <UtilityList config={draft} />

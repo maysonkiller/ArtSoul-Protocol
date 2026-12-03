@@ -1,7 +1,8 @@
 import { Interface, formatEther, getAddress, getCreateAddress, id, keccak256, toQuantity } from 'ethers';
 import { rehearsalCore, rehearsalCoreHash, rehearsalProtocolTreasury } from '../../config/base-sepolia-rehearsal.js';
 import { reviewedCollectionCode } from '../../api/collection-frame-runtime.js';
-import { prepareDeploymentReview } from './phase-call-review.js';
+import { phaseTuple, prepareDeploymentReview } from './phase-call-review.js';
+import { createAllowlistManifest, parseAllowlistMembers } from './allowlist.js';
 
 const templates = {
     CollectionLaunch: '0xe50e998ca57821ebdb20d7bdfd1c78d8d4e14f58351402d573c085599fd23b29',
@@ -23,8 +24,25 @@ export async function collectionDeploymentRequest(draftJson, loadTemplate) {
     const abi = new Interface([artifact.constructor]);
     const data = artifact.bytecode + abi.encodeDeploy(review.constructorInputs.map(input => input.value)).slice(2);
     const sender = review.constructorInputs.find(input => input.name === 'creator_').value;
-    const key = 'artsoul_collection_creation_' + id(JSON.stringify([review.chainId, data, review.phases.map(phase => phase.data)]));
-    return { key, review, tx: { from: sender, chainId: '0x14a34', value: '0x0', data } };
+    const terms = [review.chainId, data, review.phases.map(phase => phase.data)];
+    const eligibility = review.allowlistStatus ? JSON.parse(draftJson).phases[0].eligibility : null;
+    const memberText = eligibility?.memberText;
+    if (memberText) terms.push(review.phases[0].config, parseAllowlistMembers(memberText));
+    const key = 'artsoul_collection_creation_' + id(JSON.stringify(terms));
+    return { key, review, memberText, manifestCollection: eligibility?.manifestCollection, manifestRoot: eligibility?.manifestRoot,
+        tx: { from: sender, chainId: '0x14a34', value: '0x0', data } };
+}
+
+export function bindCollectionAllowlist(request, collection) {
+    if (!request.memberText) return request;
+    const manifest = createAllowlistManifest(collection, request.memberText);
+    if (request.manifestCollection && (manifest.collection !== getAddress(request.manifestCollection) || manifest.root !== request.manifestRoot)) {
+        throw new Error('The restored manifest belongs to a different collection or wallet list. Check the original creation hash.');
+    }
+    const [phase] = request.review.phases;
+    const config = { ...phase.config, merkleRoot: manifest.root };
+    const data = new Interface(['function addPhase(' + phaseTuple + ')']).encodeFunctionData('addPhase', [config]);
+    return { ...request, manifest, review: { ...request.review, allowlistStatus: 'Bound to the verified collection', phases: [{ ...phase, config, data }] } };
 }
 
 async function checkChain(rpc) {
@@ -32,6 +50,7 @@ async function checkChain(rpc) {
 }
 
 export async function estimateCollectionCreation(request, rpc) {
+    if (request.manifestCollection) throw new Error('This allowlist belongs to an existing collection. Restore it using its original creation transaction hash.');
     await checkChain(rpc);
     const [account] = await rpc('eth_accounts', []);
     if (!account || getAddress(account) !== request.tx.from) throw new Error('Select the creator wallet entered in this review.');

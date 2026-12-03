@@ -1,13 +1,14 @@
 // Draft authoring only. This configuration is not a deployed contract capability.
 import { collectionAssetKey, getCollectionNetwork } from '../../config/collection-networks.js';
+import { parseAllowlistMembers } from './allowlist.js';
 
 export const DRAFT_KEY = 'artsoul_collection_draft_v1';
+export const ARCHIVED_DRAFT_KEY = 'artsoul_archived_collection_draft_v1';
 export const SCHEMA_VERSION = 1;
 export const MAX_DRAFT_ITEMS = 64;
 export const MECHANISMS = Object.freeze({
     free: 'Free mint', fixed: 'Fixed price', claim: 'Claim', fcfs: 'First come, first served',
     gtd: 'Guaranteed allocation', 'uniform-auction': 'Uniform-price auction',
-    'mint-reservation': 'Auction of mint reservations',
     'first-artwork-auction': 'First artwork auction',
     burn: 'Burn to mint', craft: 'Craft to mint'
 });
@@ -92,53 +93,25 @@ export function createAuctionMintDraft() {
     return { ...draft, chainId: 84532, phases: [auction, mint] };
 }
 
-export function createMintReservationDraft() {
+export function createAllowlistMintDraft() {
     const draft = createDraft();
-    const auction = draft.phases[0];
-    auction.name = 'Mint reservations';
-    auction.mechanism = 'mint-reservation';
-    auction.reservation = { mintPriceEth: '', redemptionHours: '' };
-    const mint = createPhase(2);
-    mint.name = 'Public mint';
-    return { ...draft, chainId: 84532, phases: [auction, mint] };
+    draft.chainId = 84532;
+    draft.launchTemplate = 'allowlist-mint';
+    const phase = draft.phases[0];
+    phase.name = 'Allowlist mint';
+    Object.assign(phase.eligibility, { kind: 'merkle', memberText: '', note: 'Import the individual proof from the creator and connect its wallet to mint while supply lasts.' });
+    return draft;
 }
 
-export function reservationPublicMint(phases, index) {
-    const mint = phases[index + 1];
-    return mint?.mechanism === 'fixed' && mint.eligibility.kind === 'public' && !mint.pricing.sourcePhaseId ? mint : null;
+export function hasAllowlistMint(draft) {
+    const phase = draft.phases[0];
+    return draft.launchTemplate === 'allowlist-mint' && Number(draft.chainId) === 84532 && draft.phases.length === 1 &&
+        !draft.crafting.enabled && phase.mechanism === 'fixed' && phase.eligibility.kind === 'merkle' &&
+        !phase.pricing.sourcePhaseId && phase.unusedSupply === 'unminted';
 }
 
-function decimalEth(wei) {
-    const digits = wei.toString().padStart(19, '0');
-    const fraction = digits.slice(-18).replace(/0+$/, '');
-    return digits.slice(0, -18) + (fraction ? '.' + fraction : '');
-}
-
-// The local reservation contract takes 1/40 of gross creator proceeds.
-// Round once per resolved place. An exact half-wei goes to the creator.
-export function reservationPayout(placeEth, mintEth) {
-    const place = parseEth(placeEth);
-    const mint = parseEth(mintEth);
-    if (place === null || place === 0n || mint === null) return null;
-    const gross = place + mint;
-    const fee = gross / 40n + (gross % 40n > 20n ? 1n : 0n);
-    return { creatorEth: decimalEth(gross - fee), feeEth: decimalEth(fee) };
-}
-
-// The auction's scheduled end is the earliest possible start of the two full windows.
-export function previewMintReservation(phase, placePriceEth = phase.pricing.priceEth) {
-    const place = parseEth(placePriceEth);
-    const mint = parseEth(phase.reservation?.mintPriceEth);
-    let totalEth = null;
-    if (place !== null && place > 0n && mint !== null) {
-        totalEth = decimalEth(place + mint);
-    }
-    const hour = 3_600_000;
-    const resaleEnd = scheduleTimestamp(phase.endAt) + 24 * hour;
-    const hours = phase.reservation?.redemptionHours;
-    const redemptionEnd = positive(hours) ? resaleEnd + Number(hours) * hour : NaN;
-    const utc = time => Number.isFinite(new Date(time).getTime()) ? new Date(time).toISOString() : null;
-    return { totalEth, resaleEndsAt: utc(resaleEnd), redemptionEndsAt: utc(redemptionEnd) };
+export function isRetiredCollectionDraft(draft) {
+    return draft.phases.some(phase => phase.mechanism === 'mint-reservation' || phase.reservation !== undefined);
 }
 
 export function createOriginDraft() {
@@ -178,6 +151,8 @@ export function hasFirstWorkMint(draft) {
 }
 
 export function supportsPhaseCallReview(draft) {
+    if (isRetiredCollectionDraft(draft)) return false;
+    if (hasAllowlistMint(draft)) return true;
     const [auction, mint] = draft.phases;
     return Number(draft.chainId) === 84532 && draft.phases.length === 2 && !draft.crafting.enabled &&
         (hasFirstWorkMint(draft) || auction.mechanism === 'uniform-auction') &&
@@ -204,7 +179,7 @@ export function parseDraft(raw) {
     const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const items = value => Array.isArray(value) && value.length <= MAX_DRAFT_ITEMS;
     if (!record(data) || data.schemaVersion !== SCHEMA_VERSION || data.status !== 'draft' ||
-        (data.launchTemplate !== undefined && data.launchTemplate !== 'first-work') ||
+        (data.launchTemplate !== undefined && !['first-work', 'allowlist-mint'].includes(data.launchTemplate)) ||
         !items(data.phases) || !items(data.utilities) ||
         !record(data.media) || !record(data.links) || !record(data.creatorEarnings) || !items(data.creatorEarnings.recipients) ||
         !record(data.support) || !record(data.crafting) || typeof data.crafting.enabled !== 'boolean' ||
@@ -225,6 +200,11 @@ export function parseDraft(raw) {
         throw new Error('Malformed deployment review fields.');
     }
     for (const phase of data.phases) {
+        if (phase.eligibility.memberText !== undefined && (typeof phase.eligibility.memberText !== 'string' || phase.eligibility.memberText.length > 70000)) {
+            throw new Error('Malformed allowlist wallet entries.');
+        }
+        if (phase.eligibility.manifestCollection !== undefined && (!address(phase.eligibility.manifestCollection) ||
+            typeof phase.eligibility.manifestRoot !== 'string' || !/^0x[0-9a-f]{64}$/.test(phase.eligibility.manifestRoot))) throw new Error('Malformed allowlist manifest scope.');
         if (phase.reservation === undefined) continue;
         if (!record(phase.reservation) || ['mintPriceEth', 'redemptionHours'].some(key =>
             phase.reservation[key] !== undefined && (typeof phase.reservation[key] !== 'string' || phase.reservation[key].length > 80))) {
@@ -255,6 +235,12 @@ export function scheduleTimestamp(value) {
 export function saveDraft(storage, draft) {
     const serialized = JSON.stringify(draft);
     parseDraft(serialized);
+    const previous = storage.getItem(DRAFT_KEY);
+    if (previous && !isRetiredCollectionDraft(draft)) {
+        let historical;
+        try { historical = parseDraft(previous); } catch { /* An unknown draft format is outside this archive. */ }
+        if (historical && isRetiredCollectionDraft(historical)) storage.setItem(ARCHIVED_DRAFT_KEY, previous);
+    }
     storage.setItem(DRAFT_KEY, serialized);
 }
 
@@ -292,16 +278,13 @@ export function reviewLocalContractCapabilities(config) {
             if (!Number.isFinite(timestamp) || timestamp < 0 || timestamp % 1000 !== 0) add('CONTRACT_TIMESTAMP', `${label}: ${field === 'startAt' ? 'start' : 'end'} must be an exact non-negative whole Unix second; the contract cannot preserve fractional seconds.`);
         }
         if (phase.mechanism === 'mint-reservation' || phase.reservation !== undefined) {
-            add('CONTRACT_MINT_RESERVATION', `${label}: the reservation escrow has been tested locally. Publishing and payments require verified launch-failure handling and a reviewed release.`);
-            if (index !== 0 || config.phases.length !== 2 || !reservationPublicMint(config.phases, index)) {
-                add('CONTRACT_RESERVATION_PHASES', 'The local reservation escrow supports an opening auction followed by one fixed-price public mint.');
-            }
+            add('RETIRED_DRAFT', 'This saved launch format is available for read-only export.');
         } else if (!['free', 'fixed', 'claim', 'fcfs', 'uniform-auction', 'first-artwork-auction'].includes(phase.mechanism)) {
-            add('CONTRACT_MECHANISM', `${label}: ${Object.hasOwn(MECHANISMS, phase.mechanism) ? MECHANISMS[phase.mechanism] : 'this mechanism'} is not a CollectionLaunch phase. Guaranteed reservation is not implemented; burning and crafting belong to a separate Forge contract.`);
+            add('CONTRACT_MECHANISM', `${label}: ${Object.hasOwn(MECHANISMS, phase.mechanism) ? MECHANISMS[phase.mechanism] : 'this mechanism'} is not a CollectionLaunch phase. Burning and crafting belong to a separate Forge contract.`);
         }
         const eligibility = phase.eligibility.kind;
         if (eligibility !== 'public' && !allowlists.includes(eligibility)) add('CONTRACT_ELIGIBILITY', `${label}: the local contract enforces public access or a Merkle allowlist only. Holder, activity, role and other eligibility require a separately reviewed proof path; they cannot be treated as public access.`);
-        if (allowlists.includes(eligibility) && (!/^0x[a-fA-F0-9]{64}$/.test(phase.eligibility.merkleRoot) || /^0x0{64}$/i.test(phase.eligibility.merkleRoot))) add('CONTRACT_MERKLE_ROOT', `${label}: Merkle phases require a non-zero bytes32 root; a wallet list must use the same reviewed proof format.`);
+        if (!hasAllowlistMint(config) && allowlists.includes(eligibility) && (!/^0x[a-fA-F0-9]{64}$/.test(phase.eligibility.merkleRoot) || /^0x0{64}$/i.test(phase.eligibility.merkleRoot))) add('CONTRACT_MERKLE_ROOT', `${label}: Merkle phases require a non-zero bytes32 root; a wallet list must use the same reviewed proof format.`);
         if (eligibility === 'public' && phase.eligibility.merkleRoot) add('CONTRACT_PUBLIC_ROOT', `${label}: public phases require a zero root. Remove the saved allowlist root explicitly before selecting public access.`);
         if (['public', ...allowlists].includes(eligibility) && phase.eligibility.contractAddress) add('CONTRACT_HOLDER_RULE', `${label}: the saved holder contract has no enforcing field in this phase. Remove it explicitly or keep this draft blocked.`);
         if (setsMintPrice(phase)) {
@@ -323,6 +306,14 @@ export function reviewLocalContractCapabilities(config) {
 export function reviewConfig(config) {
     const findings = [];
     const add = (category, code, message) => findings.push({ category, code, message });
+    if (config.launchTemplate === 'allowlist-mint') {
+        if (!hasAllowlistMint(config)) add('phases', 'ALLOWLIST_FORMAT', 'Use one fixed-price Base Sepolia allowlist phase with no forge or rollover.');
+        else {
+            const eligibility = config.phases[0].eligibility;
+            if (eligibility.merkleRoot) add('eligibility', 'ALLOWLIST_EXTERNAL_ROOT', 'Use the wallet list to bind the root to the verified collection. Remove the imported root.');
+            try { parseAllowlistMembers(eligibility.memberText); } catch (error) { add('eligibility', 'ALLOWLIST_MEMBERS', error.message); }
+        }
+    }
     if (!hasText(config.name)) add('content', 'NAME_REQUIRED', 'Give the collection a name.');
     if (!hasText(config.description)) add('content', 'DESCRIPTION_REQUIRED', 'Explain what the collection is and why it exists.');
     if (!hasText(config.holderRights)) add('content', 'RIGHTS_REQUIRED', 'Publish holder rights and licensing terms before launch.');
@@ -352,15 +343,6 @@ export function reviewConfig(config) {
         if (!positive(phase.allocation)) add('supply', 'ALLOCATION_INVALID', `${label}: allocation must be a positive safe integer.`);
         if (!positive(phase.walletLimit) || Number(phase.walletLimit) > Number(phase.allocation)) add('supply', 'WALLET_LIMIT_INVALID', `${label}: wallet limit must be at least 1 and no greater than its allocation.`);
         const start = scheduleTimestamp(phase.startAt), end = scheduleTimestamp(phase.endAt);
-        if (phase.mechanism === 'mint-reservation') {
-            const mint = reservationPublicMint(config.phases, index);
-            if (!mint || !(parseEth(mint.pricing.priceEth) > 0n)) add('pricing', 'RESERVATION_PUBLIC_PRICE', `${label}: follow the reservation auction with a public mint at an explicit fixed price visible before bidding.`);
-            if (phase.pricing.sourcePhaseId || !(parseEth(phase.pricing.priceEth) > 0n)) add('pricing', 'RESERVATION_MINIMUM', `${label}: set the minimum bid for a place in ETH.`);
-            if (parseEth(phase.reservation?.mintPriceEth) === null) add('pricing', 'RESERVATION_MINT_PRICE', `${label}: enter the additional ETH payment to mint one reserved NFT. Enter 0 if no additional payment is due.`);
-            if (!positive(phase.reservation?.redemptionHours) || (Number.isFinite(end) && !previewMintReservation(phase).redemptionEndsAt)) add('schedule', 'RESERVATION_REDEMPTION', `${label}: give holders a full redemption window in whole hours after the 24-hour resale window.`);
-            if (phase.eligibility.kind !== 'public' || Number(phase.walletLimit) !== 1) add('eligibility', 'RESERVATION_BIDDERS', `${label}: use public bidding with one place per wallet. Keep a free allowlist in its own phase.`);
-            if (phase.unusedSupply !== 'unminted') add('supply', 'RESERVATION_INVENTORY', `${label}: keep this allocation separate through redemption. Automatic rollover could consume reserved inventory.`);
-        }
         if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) add('schedule', 'SCHEDULE_INVALID', `${label}: configure a valid start and a later end, with an explicit timezone.`);
         const previous = config.phases[index - 1];
         if (previous && Number.isFinite(start) && start < scheduleTimestamp(previous.endAt)) add('schedule', 'PHASE_OVERLAP', `${label} starts before ${previous.name} ends. This sequential launch cannot overlap allocations.`);
@@ -374,6 +356,8 @@ export function reviewConfig(config) {
             if (phase.pricing.fallback !== 'pause') add('pricing', 'FALLBACK_REQUIRED', `${label}: stop minting if the source auction cannot establish a price. Alternative economics require review.`);
         } else if (['free', 'claim'].includes(phase.mechanism)) {
             if (phase.pricing.priceEth && parseEth(phase.pricing.priceEth) !== 0n) add('pricing', 'FREE_PRICE', `${label}: free claims cannot charge a price.`);
+        } else if (hasAllowlistMint(config)) {
+            if (parseEth(phase.pricing.priceEth) === null) add('pricing', 'ALLOWLIST_PRICE', 'Enter the exact mint price, including 0 for a free mint.');
         } else if (!['burn', 'craft'].includes(phase.mechanism) && (parseEth(phase.pricing.priceEth) === null || parseEth(phase.pricing.priceEth) === 0n)) {
             add('pricing', 'PRICE_REQUIRED', `${label}: set a positive exact ETH price or auction reserve, up to 18 decimal places.`);
         }
@@ -382,7 +366,7 @@ export function reviewConfig(config) {
         else if (eligibility.enforcement === 'offchain') add('eligibility', 'OFFCHAIN_PROOF', `${label}: ${eligibility.label} needs a verified attestation or review process; the frontend cannot prove eligibility.`);
         if (phase.eligibility.chainId && Number(phase.eligibility.chainId) !== Number(config.chainId)) add('eligibility', 'CROSS_CHAIN', `${label}: cross-chain eligibility requires a reviewed proof bridge; it cannot be checked as a local holder rule.`);
         if (['nft', 'genesis', 'collection', 'forged'].includes(phase.eligibility.kind) && !address(phase.eligibility.contractAddress)) add('eligibility', 'HOLDER_CONTRACT_REQUIRED', `${label}: provide a non-zero holder contract address.`);
-        if (['merkle', 'wallet-allowlist'].includes(phase.eligibility.kind) && !/^0x[a-fA-F0-9]{64}$/.test(phase.eligibility.merkleRoot)) add('eligibility', 'ALLOWLIST_REQUIRED', `${label}: commit a reviewed allowlist Merkle root before launch.`);
+        if (!hasAllowlistMint(config) && ['merkle', 'wallet-allowlist'].includes(phase.eligibility.kind) && !/^0x[a-fA-F0-9]{64}$/.test(phase.eligibility.merkleRoot)) add('eligibility', 'ALLOWLIST_REQUIRED', `${label}: commit a reviewed allowlist Merkle root before launch.`);
         if (phase.eligibility.kind !== 'public' && !hasText(phase.eligibility.note)) add('eligibility', 'ELIGIBILITY_DETAIL', `${label}: describe the eligibility snapshot, proof source and holder instructions.`);
     });
     const tokenOneMetadataURI = firstTokenMetadataURI(config.media.metadataBaseURI);
