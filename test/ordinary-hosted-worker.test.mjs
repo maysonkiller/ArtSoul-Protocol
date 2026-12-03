@@ -153,25 +153,46 @@ test('a moving live stream retains only the original shared height and age reval
         workerPid:100,stream:'registrations',status:'caught-up',throughBlock:31,blockHash:hash(31),finalized:31 };
     const nft = { ...base,workerPid:101,stream:'nft-history',status:'behind',throughBlock:30,blockHash:hash(30) };
     const original = { through_block:'30',through_hash:hash(30),observed_at:past };
-    let rows = [original], secondHash = hash(30);
+    let rows = [original], secondHash = hash(30), secondHead = 31;
     const db = { query:async sql => { assert.match(sql,/JOIN artsoul_private.ordinary_registration_ranges/);
         assert.match(sql,/JOIN artsoul_private.ordinary_nft_ranges/); assert.match(sql,/120 seconds/); return {rows}; } };
     const rpc = (other=false) => async (method,params) => {
         if (method === 'eth_chainId') return '0x14a34';
         assert.equal(method,'eth_getBlockByNumber');
-        const height = params[0] === 'finalized' ? 31 : Number(BigInt(params[0]));
+        const height = params[0] === 'finalized' ? (other ? secondHead : 31) : Number(BigInt(params[0]));
         return { number:'0x'+height.toString(16),hash:height === 30 && other ? secondHash : hash(height) };
     };
     const both = [rpc(),rpc(true)];
     assert.deepEqual(await check.retainCheckpoint(db,[base,nft],both),{ throughBlock:30,blockHash:hash(30),observedAt:past });
+    const regressed={...nft,finalized:29,status:'awaiting-finality'};
+    assert.deepEqual(await check.retainCheckpoint(db,[base,regressed],both),{ throughBlock:30,blockHash:hash(30),observedAt:past });
+    secondHead=29;
+    await assert.rejects(check.retainCheckpoint(db,[base,regressed],both),/not finalized/);
+    secondHead=31;
     for (const change of [{workerPid:0},{workerObservedAt:new Date(now.getTime()-121000).toISOString()},
-        {status:'uninitialized'},{throughBlock:29},{finalized:29},{stream:'registrations'}]) {
+        {status:'uninitialized'},{throughBlock:29},{stream:'registrations'}]) {
         assert.equal(await check.retainCheckpoint(db,[base,{...nft,...change}],both),null);
     }
     secondHash=hash(81);
     await assert.rejects(check.retainCheckpoint(db,[base,nft],both),/disagree/);
     rows=[];
     assert.equal(await check.retainCheckpoint(db,[base,nft],both),null);
+});
+
+test('only a same-PID, same-hash, unexpired success survives a later temporary lower finalized tag', () => {
+    const now = Date.now();
+    const head = { chainId:84532,stream:'nft-history',coreAddress:'0x'+'a'.repeat(40),
+        status:'caught-up',throughBlock:31,blockHash:'0x'+'a'.repeat(64) };
+    const accepted = {...head,pid:63,status:'committed',observedAt:new Date(now-90000).toISOString()};
+    const awaiting = {...accepted,status:'awaiting-finality',observedAt:new Date(now-30000).toISOString()};
+    assert.equal(check.latestObservation(head,[accepted,awaiting],63,now),accepted);
+    assert.equal(check.currentObservation(head,awaiting,63,now),false);
+    for (const change of [{pid:62},{blockHash:'0x'+'b'.repeat(64)},{throughBlock:30},{coreAddress:'other'},
+        {observedAt:new Date(now-121000).toISOString()}]) {
+        assert.equal(check.latestObservation(head,[{...accepted,...change},awaiting],63,now),awaiting);
+    }
+    assert.equal(check.latestObservation(head,[accepted,{...awaiting,status:'uninitialized'},awaiting],63,now),awaiting);
+    assert.equal(check.latestObservation({...head,status:'awaiting-finality'},[accepted,awaiting],63,now),awaiting);
 });
 
 test('a known cursor fork invalidates as-of health before rechecking an older block', async () => {

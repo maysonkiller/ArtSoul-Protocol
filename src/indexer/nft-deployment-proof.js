@@ -125,10 +125,14 @@ async function readAtNftDeployment(listener, options, read, coreGetter = 'nftCon
                 coreCodeHash: snapshot.coreCodeHash, nftCodeHash: snapshot.nftCodeHash });
             if (ordinaryPair) {
                 const finalized = await send('eth_getBlockByNumber', ['finalized', false]);
-                if (!matches(quantityPattern, finalized?.number) || !matches(hashPattern, finalized?.hash) || !nonzero(finalized.hash) ||
-                    BigInt(finalized.number) < BigInt(identity.blockNumber) ||
-                    (BigInt(finalized.number) === BigInt(identity.blockNumber) && finalized.hash.toLowerCase() !== identity.blockHash)) {
-                    throw new Error('Ordinary deployment block is not finalized');
+                if (!matches(quantityPattern, finalized?.number) || !matches(hashPattern, finalized?.hash) || !nonzero(finalized.hash)) {
+                    throw Object.assign(new Error('Ordinary deployment block is not finalized (invalid header)'), { code: 'INVALID_FINALIZED_HEADER' });
+                }
+                if (BigInt(finalized.number) < BigInt(identity.blockNumber)) {
+                    throw Object.assign(new Error('Ordinary deployment block is not finalized'), { code: 'FINALIZED_HEAD_BEHIND', retryable: true });
+                }
+                if (BigInt(finalized.number) === BigInt(identity.blockNumber) && finalized.hash.toLowerCase() !== identity.blockHash) {
+                    throw Object.assign(new Error('Ordinary deployment block is not finalized (hash mismatch)'), { code: 'FINALIZED_HASH_MISMATCH' });
                 }
             }
             const result = read ? await read(send, identity, block, header) : identity;

@@ -18,6 +18,18 @@ function currentObservation(checkpoint, observation, pid, now = Date.now()) {
         activeObservation(checkpoint, observation, pid, now);
 }
 
+function latestObservation(checkpoint, records, pid, now = Date.now()) {
+    const newest = records.at(-1);
+    for (let i = records.length - 1; i >= 0; i--) {
+        const row = records[i];
+        if (currentObservation(checkpoint,row,pid,now)) return row;
+        // A temporary lower finalized tag may follow a valid observation of the exact same hash.
+        // A different PID, height, hash, stale record or any other later state ends that evidence.
+        if (row?.status !== 'awaiting-finality' || !activeObservation(checkpoint,row,pid,now)) break;
+    }
+    return newest;
+}
+
 function pm2Output(args) {
     const result = spawnSync('pm2', args, { encoding: 'utf8', timeout: 10000 });
     if (result.status !== 0 || result.error) throw new Error('PM2 inspection failed');
@@ -40,13 +52,14 @@ function inspect(mode) {
         if (mode === '--ready') {
             const pid = Number(pm2Output(['pid', app.name]));
             const lines = pm2Output(['logs', app.name, '--out', '--lines', '3', '--nostream', '--raw']).split(/\r?\n/);
-            let observation;
+            const records = [];
             for (const line of lines) {
                 const start = line.indexOf('{');
                 if (start >= 0) {
-                    try { observation = JSON.parse(line.slice(start)); } catch {}
+                    try { records.push(JSON.parse(line.slice(start))); } catch { records.push(null); }
                 }
             }
+            const observation = latestObservation(checkpoint,records,pid);
             checkpoint.ready = currentObservation(checkpoint, observation, pid);
             if (activeObservation(checkpoint, observation, pid)) {
                 checkpoint.workerObservedAt = observation.observedAt;
@@ -107,7 +120,7 @@ async function retainCheckpoint(db, checkpoints, providers) {
     if (!prior) return null;
     const block = Number(prior.through_block);
     if (!Number.isSafeInteger(block) || block < 1 || checkpoints.some(c => !Number.isSafeInteger(c.throughBlock) ||
-        !Number.isSafeInteger(c.finalized) || c.throughBlock < block || c.finalized < block ||
+        c.throughBlock < block ||
         (c.throughBlock === block && c.blockHash !== prior.through_hash))) return null;
     requireIndependentProviders(providers);
     const checkpoint = { number: '0x'+block.toString(16), hash: prior.through_hash };
@@ -153,4 +166,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { currentObservation, commonCheckpoint, retainCheckpoint, storeObservation };
+module.exports = { currentObservation, latestObservation, commonCheckpoint, retainCheckpoint, storeObservation };

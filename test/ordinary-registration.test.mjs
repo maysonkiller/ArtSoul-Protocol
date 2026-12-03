@@ -85,3 +85,21 @@ test('finalized range discovery verifies every increment in workCount and the or
     await assert.rejects(read({}, '0x' + '22'.repeat(32)), /predecessor/);
     await assert.rejects(discoverOrdinaryRegistrations(f.pair, height, height + 1000, []), /1 to 1000/);
 });
+
+test('only a well-formed earlier finalized header retries registration without persisting an incomplete proof', async () => {
+    const f = registrationFixture(91), h = f.location.blockNumber;
+    const older = {number:toQuantity(h-1),hash:'0x'+'31'.repeat(32)};
+    const noDatabase = {connect:() => assert.fail('an unverified registration cannot be written')};
+    for (const [header,code,retryable] of [
+        [older,'FINALIZED_HEAD_BEHIND',true],
+        [{...older,hash:'invalid'},'INVALID_FINALIZED_HEADER',false],
+        [{...older,hash:'0x'+'0'.repeat(64)},'INVALID_FINALIZED_HEADER',false],
+        [{...older,number:'-1'},'INVALID_FINALIZED_HEADER',false],
+        [{...older,number:toQuantity(h)},'FINALIZED_HASH_MISMATCH',false]
+    ]) {
+        const providers = f.providers.map(base => async (method,params) => method==='eth_getBlockByNumber' && params[0]==='finalized'
+            ? header : base(method,params));
+        await assert.rejects(ingestOrdinaryReceipt('registration',noDatabase,f.pair,f.location,providers),
+            error => error.code===code && (error.retryable === true) === retryable);
+    }
+});

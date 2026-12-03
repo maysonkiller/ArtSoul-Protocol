@@ -14,6 +14,8 @@ At 18:08 UTC the [earlier preview](https://artsoul-i776u481v-maysonkiller-be9112
 
 At 18:36 UTC the [guest demonstration build](https://artsoul-kjbcaxwku-maysonkiller-be9112b5.vercel.app/gallery) and its branch link each passed all five checks through block 66,999,139. At 18:37 UTC fresh desktop and mobile Chromium sessions each passed seven browser journeys. Share opened the same work in a new tab. Direct visits to earlier works 1 and 2 showed their archive records without trade buttons, while issuer-qualified links showed the new registrations. Both new works have text cards without published artwork images. Work 2 has no verified mint. This demonstration covers guest reads. Bidding, wallet sign-in and payment were outside the check.
 
+The [next demonstration deployment](https://artsoul-18p80vzlg-maysonkiller-be9112b5.vercel.app/gallery) with verified-block ownership passed all five checks on its branch URL at 18:54 UTC. Fresh guest browsers passed all seven desktop and mobile-emulation journeys. Status monitoring then caught a registration worker stop at 18:57 UTC. The NFT worker continued, and the status endpoint returned 503 when its joint evidence expired. A read-only verification of the missing interval preceded the registration worker restart. At 19:01 UTC all five public checks passed again through finalized block 67,006,289. The monitoring window measures availability between those observations.
+
 ```sh
 node scripts/check-public-pilot-routing.mjs https://artsoul-git-codex-active-sepolia-catalog-maysonkiller-be9112b5.vercel.app --active-catalog
 ```

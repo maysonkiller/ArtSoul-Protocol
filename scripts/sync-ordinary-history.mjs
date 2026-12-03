@@ -213,14 +213,17 @@ if (entryFile && import.meta.url === pathToFileURL(entryFile).href) {
                         'Ordinary registration history checkpoint changed'].includes(error.message) ||
                     ['40001','40P01','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(error.code);
                 if (mode !== '--follow' || !retryable) throw error;
-                console.error('Ordinary history temporarily unavailable. Retrying from the last committed range.');
+                console.error(error.code === 'FINALIZED_HEAD_BEHIND'
+                    ? 'Finalized RPC head moved behind the selected range. Retrying from the last committed checkpoint.'
+                    : 'Ordinary history temporarily unavailable. Retrying from the last committed range.');
                 await delay(Math.max(retryMs, error.retryAfterMs || 0));
                 retryMs = Math.min(retryMs * 2, 60000);
             }
         }
     } catch (error) {
+        const category = ['INVALID_FINALIZED_HEADER','FINALIZED_HASH_MISMATCH'].includes(error.code) ? error.code : 'PROOF_OR_STORAGE';
         console.error(error instanceof InputError ? error.message :
-            'Ordinary history stopped. Check the reviewed origin, finalized receipts, independent RPCs and private database before restarting.');
+            'Ordinary history stopped (' + category + '). Check the reviewed origin, finalized receipts, independent RPCs and private database before restarting.');
         process.exitCode = process.argv.includes('--follow') ? 78 : 1;
     } finally {
         await pool?.end();
