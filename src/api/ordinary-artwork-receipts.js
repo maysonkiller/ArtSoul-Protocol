@@ -46,12 +46,16 @@ const uint = value => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(val
 const index = value => Number.isSafeInteger(value) && value >= 0;
 const saleFields = ['auction_id', 'token_id', 'price_wei', 'first_collector', 'sale_hash', 'sale_block', 'sale_log', 'mint_log', 'mint_time'];
 
-async function readRows({ chain, core, nft }, filters, limit, count = false) {
+const auctionFields = ['open_hash', 'open_block', 'open_log', 'open_time', 'start_wei', 'duration_seconds', 'close_log', 'payment_deadline'];
+
+async function readRows({ chain, core, nft }, filters, limit, count = false, auctionEvents = false) {
   const select = 'chain_id,core_address,nft_address,artwork_id::text,creator,block_number,log_index,transaction_hash,' +
     'auction_id::text,token_id::text,price_wei::text,first_collector,sale_hash,sale_block,sale_log,mint_log,mint_time';
   try {
-    const response = await supabaseRest('ordinary_artwork_receipts?' + new URLSearchParams({
-      select, chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
+    const view = auctionEvents ? 'ordinary_artwork_auction_receipts' : 'ordinary_artwork_receipts';
+    const fields = auctionEvents ? select + ',open_hash,open_block,open_log,open_time,start_wei::text,duration_seconds,close_log,payment_deadline' : select;
+    const response = await supabaseRest(view + '?' + new URLSearchParams({
+      select: fields, chain_id: 'eq.' + chain, core_address: 'eq.' + core, nft_address: 'eq.' + nft,
       ...filters, limit
     }), count ? { headers: { Prefer: 'count=estimated' }, includeContentRange: true } : {});
     const rows = count ? response.data : response;
@@ -59,7 +63,16 @@ async function readRows({ chain, core, nft }, filters, limit, count = false) {
     for (const row of rows) {
       if (row.chain_id !== chain || row.core_address !== core || row.nft_address !== nft || !uint(row.artwork_id) ||
         !wallet(row.creator) || !index(row.block_number) || !index(row.log_index) || !hash(row.transaction_hash)) throw new Error();
-      if (saleFields.every(field => row[field] === null)) continue;
+      const noSale = saleFields.every(field => row[field] === null);
+      if (auctionEvents && !auctionFields.every(field => row[field] === null)) {
+        if (noSale || !hash(row.open_hash) || !index(row.open_block) || !index(row.open_log) || !index(row.close_log) ||
+            row.open_block < row.block_number || (row.open_block === row.block_number && row.open_log <= row.log_index) ||
+            row.open_block > row.sale_block || (row.open_block === row.sale_block && row.open_log >= row.close_log) ||
+            row.close_log >= row.mint_log || !uint(row.start_wei) || !uint(row.price_wei) || BigInt(row.start_wei) > BigInt(row.price_wei) ||
+            ![86400,129600,172800].includes(row.duration_seconds) ||
+            !(Date.parse(row.open_time) < Date.parse(row.mint_time) && Date.parse(row.mint_time) < Date.parse(row.payment_deadline))) throw new Error();
+      }
+      if (noSale) continue;
       if (![row.auction_id, row.token_id, row.price_wei].every(uint) || !wallet(row.first_collector) || !hash(row.sale_hash) ||
         ![row.sale_block, row.sale_log, row.mint_log].every(index) || row.mint_log >= row.sale_log ||
         row.sale_block < row.block_number || (row.sale_block === row.block_number && row.mint_log <= row.log_index) ||
@@ -74,7 +87,8 @@ function unavailable() {
 }
 
 export async function readOrdinaryReceipts(lookup) {
-  const { rows } = await readRows(lookup, { artwork_id: 'eq.' + lookup.artworkId }, 2);
+  const auctionEvents = process.env.ARTSOUL_ORDINARY_AUCTION_RECEIPTS_ENABLED === 'true';
+  const { rows } = await readRows(lookup, { artwork_id: 'eq.' + lookup.artworkId }, 2, false, auctionEvents);
   if (rows.length > 1 || (rows.length && rows[0].artwork_id !== lookup.artworkId)) throw unavailable();
   return rows[0] || null;
 }

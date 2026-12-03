@@ -54,9 +54,10 @@ function checkCard(data) {
 function checkHistory(data) {
     const registration = record.registration, minted = record.mintBlockEvidence;
     assert.ok(data.success === true && matchesPair(data) && data.artwork_id === registration.artworkId &&
-        data.complete === true && sameAddress(data.roles?.creator_address, registration.creator) &&
+        sameAddress(data.roles?.creator_address, registration.creator) &&
         sameAddress(data.roles.first_collector_address, minted.firstCollector) && Array.isArray(data.events),
         'The public history does not identify the reviewed artwork and First Collector');
+    assert.equal(data.complete, true, 'The issuer history has incomplete lifecycle or transfer coverage');
     assert.ok(data.events.some(event => event.type === 'artwork_registered' &&
         event.transaction_hash === registration.transactionHash && event.block_number === registration.blockNumber &&
         event.log_index === registration.logIndex) && data.events.some(event => event.type === 'settlement_completed' &&

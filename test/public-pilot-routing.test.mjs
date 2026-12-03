@@ -120,6 +120,7 @@ test('the normal gallery opens a visible signed registration alongside an older 
     const report = await check(fixtures, { discovery: true });
     assert.equal(report.matched, false);
     assert.deepEqual(report.results.filter(result => !result.passed).map(result => result.surface), ['browser', 'provenance']);
+    assert.match(report.results.find(result => result.surface === 'provenance').detail, /incomplete lifecycle or transfer coverage/);
 });
 
 test('discovery follows a registration after its qualified detail gains ownership and mint evidence', async () => {

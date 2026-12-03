@@ -37,7 +37,8 @@ const features = [
   'auction_notification_reminders', 'notification_summary', 'notification_inbox_removal',
   '20261029212603_notification_reorg_identity', '20261029220854_recovery_cache_obligation',
   '20261101120000_nft_transfer_coverage', '20261101130000_verified_nft_owners', '20261101140000_verified_nft_history',
-  '20261202125829_ordinary_public_artwork_receipts', '20261203000100_ordinary_worker_status'
+  '20261202125829_ordinary_public_artwork_receipts', '20261203000100_ordinary_worker_status',
+  '20261203000200_ordinary_auction_receipts'
 ];
 // These tables deliberately accept writes only through protected RPCs.
 const rpcOnly = [
@@ -157,9 +158,11 @@ test('Data API migrations work without implicit table or sequence grants (Postgr
   }
   await t.test('only server reads can access ordinary receipt and health projections', () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
-      assert.equal(query(`SELECT has_table_privilege('${role}','artsoul_private.ordinary_worker_status',
-        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')`), 'f');
-      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint']) {
+      for (const table of ['ordinary_worker_status', 'ordinary_paid_auction_receipts']) {
+        assert.equal(query(`SELECT has_table_privilege('${role}','artsoul_private.${table}',
+          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')`), 'f');
+      }
+      for (const view of ['ordinary_artwork_receipts', 'ordinary_worker_checkpoint', 'ordinary_artwork_auction_receipts']) {
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','SELECT')`), role === 'service_role' ? 't' : 'f');
         assert.equal(query(`SELECT has_table_privilege('${role}','public.${view}','INSERT,UPDATE,DELETE')`), 'f');
       }

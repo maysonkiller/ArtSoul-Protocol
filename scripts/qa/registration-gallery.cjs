@@ -44,7 +44,7 @@ async function main() {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
       page.setDefaultTimeout(10000);
       page.on('pageerror', error => console.error(error.message));
-      await page.route('**/*', async route => {
+      const intercept = async route => {
         const url = new URL(route.request().url()), pathname = url.pathname, query = Object.fromEntries(url.searchParams);
         if (url.hostname === 'bexigvqrunomwtjsxlej.supabase.co' && pathname.endsWith('/legacy.png'))
           return route.fulfill({ path: path.join(build, 'default-avatar.png') });
@@ -54,7 +54,7 @@ async function main() {
             const full = rows.find(row => row.artwork_id === '10');
             const media = {file_url:'https://bexigvqrunomwtjsxlej.supabase.co/storage/v1/object/public/artworks/legacy.png', media_type:'image'};
             return route.fulfill({ json: { success: true, receipt_catalog: issuer, data: [{ id:'v41:84532:1', chain_id:84532,
-              artwork_id:'1', title:'Earlier catalog work', creator:reg.creator, source:'v41_projection', status:'registered',
+              artwork_id:'1', title:'Earlier catalog work', creator:reg.creator, source:'v41_projection', status:'registered', block_number:41984340, transaction_hash:'0x' + 'a'.repeat(64),
               ...media }, {id:'v41:84532:10', chain_id:84532, artwork_id:'10', title:'Registered gallery work',
               creator:full.creator, transaction_hash:full.transaction_hash, registration_log_index:full.log_index, block_number:full.block_number,
               source:'v41_projection', status:'registered', ...media}] } });
@@ -72,7 +72,8 @@ async function main() {
         const file = path.resolve(build, resource);
         if (!file.startsWith(build + path.sep)) return route.abort();
         return route.fulfill({ path: file }).catch(() => route.abort());
-      });
+      };
+      await page.context().route('**/*', intercept);
       await page.goto(origin + '/gallery', { waitUntil: 'domcontentloaded' });
       const section = page.getByRole('region', { name: 'Base Sepolia registrations' });
       await section.getByRole('link', { name: 'Artwork #12 Registration recorded', exact:true }).waitFor().catch(async error => {
@@ -89,7 +90,7 @@ async function main() {
       await richCard.waitFor();
       const expected = `/artwork/1?core_address=${issuer.core_address}&nft_address=${issuer.nft_address}`;
       assert.equal(await work.getAttribute('href'), expected);
-      assert.equal(await page.locator('a[href="/artwork/1"]').count() > 0, true, 'the previous catalog retains its distinct route');
+      assert.equal(await page.locator('a[href="/artwork/1"]').count(), 0, 'archive entries do not enter the pilot grid');
       const bounds = await work.boundingBox();
       assert.ok(bounds.width > 0 && bounds.height >= 44 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
       await section.getByRole('button', { name:'Newer registrations' }).click();
@@ -99,6 +100,29 @@ async function main() {
       await page.getByText('Read-only contract record.', { exact:false }).waitFor();
       assert.equal(page.url(), origin + expected);
       assert.equal(await page.getByRole('button', { name:/place bid|buy now/i }).count(), 0);
+      const share = page.getByRole('link', {name:'Share link', exact:true});
+      const shareTarget = await share.evaluate(link => link.href);
+      assert.equal(shareTarget, origin + expected);
+      const opened = page.waitForEvent('popup');
+      await share.click();
+      const tab = await opened;
+      await tab.getByText('Read-only contract record.', {exact:false}).waitFor();
+      assert.equal(tab.url(), shareTarget);
+      await tab.close();
+      const clean = await browser.newPage({viewport:{width,height}});
+      await clean.route('**/*', intercept);
+      await clean.goto(shareTarget);
+      await clean.getByText('Read-only contract record.', {exact:false}).waitFor();
+      await clean.goto(origin + '/gallery?archive=1');
+      await clean.getByRole('link', {name:'Earlier catalog work'}).click();
+      await clean.getByRole('heading', {name:'Earlier catalog work'}).waitFor();
+      assert.equal(await clean.getByRole('button', {name:/buy now|place bid|review in wallet/i}).count(), 0);
+      const unknown = new URL(shareTarget);
+      unknown.searchParams.set('nft_address', '0x' + '9'.repeat(40));
+      await clean.goto(unknown.href);
+      await clean.getByText('Error Loading Artwork', {exact:true}).waitFor();
+      assert.equal(await clean.getByRole('heading', {name:'Earlier catalog work'}).count(), 0);
+      await clean.close();
       if (local) {
         const opening = width > 500, account = local.accounts[opening ? 0 : 1].address;
         await local.selectWallet(account);

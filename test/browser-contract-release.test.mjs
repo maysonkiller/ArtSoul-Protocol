@@ -31,3 +31,25 @@ test('a partial pair, a different issuer or an unknown release stops the build',
         assert.throws(() => buildBrowserContractRelease(original, { ...env, ...change }));
     }
 });
+
+test('the hosted guest candidate requires an isolated origin and the ordinary index', () => {
+    const ref = 'a'.repeat(20);
+    const origin = 'https://' + ref + '.supabase.co';
+    const branch = { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'local/artist-candidate' };
+    const guest = { ...env, ...branch, ARTSOUL_GUEST_SUPABASE_PROJECT_REF: ref, SUPABASE_URL: origin,
+        NEXT_PUBLIC_SUPABASE_URL: origin + '/', ARTSOUL_ORDINARY_RECEIPTS_ENABLED: 'true', ARTSOUL_ORDINARY_STATUS_ENABLED: 'true' };
+    assert.throws(() => buildBrowserContractRelease(original, branch));
+    assert.throws(() => buildBrowserContractRelease(original, { ...branch, VERCEL_GIT_COMMIT_REF: 'codex/local-guest-verification' }));
+    for (const change of [{ ARTSOUL_BROWSER_ISSUER: 'prototype' }, { ARTSOUL_ORDINARY_RECEIPTS_ENABLED: undefined },
+        { ARTSOUL_ORDINARY_STATUS_ENABLED: 'false' }, { ARTSOUL_GUEST_SUPABASE_PROJECT_REF: undefined },
+        { SUPABASE_URL: 'https://other.example' }, { NEXT_PUBLIC_SUPABASE_URL: 'https://other.example' }]) {
+        assert.throws(() => buildBrowserContractRelease(original, { ...guest, ...change }));
+    }
+    const shared = 'bexigvqrunomwtjsxlej';
+    const sharedUrl = 'https://' + shared + '.supabase.co';
+    assert.throws(() => buildBrowserContractRelease(original, { ...guest, ARTSOUL_GUEST_SUPABASE_PROJECT_REF: shared,
+        SUPABASE_URL: sharedUrl, NEXT_PUBLIC_SUPABASE_URL: sharedUrl }));
+    assert.equal(buildBrowserContractRelease(original, guest), buildBrowserContractRelease(original, env));
+    assert.equal(buildBrowserContractRelease(original, { ...branch, VERCEL_GIT_COMMIT_REF: 'unrelated' }), original);
+    assert.equal(buildBrowserContractRelease(original, { ...branch, VERCEL_ENV: 'production' }), original);
+});

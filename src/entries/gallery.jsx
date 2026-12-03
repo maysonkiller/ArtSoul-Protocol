@@ -1,4 +1,5 @@
 import { React, createRoot } from './react-runtime.js';
+import { ordinaryRelease, earlierRecord, reviewedPair } from '../ui/pilot-catalog.js';
 import { CardGridSkeleton } from './loading-skeletons.jsx';
 import { RegistrationRecords, sameGalleryRegistration } from '../features/discovery/registration-records.jsx';
 import '../ui/components/artwork-player.js';
@@ -80,8 +81,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                 !failedMedia.has(artwork.id) || failedMedia.get(artwork.id) !== previewUrl(artwork)
             );
             const failedPreviewCount = matchedArtworks.length - filteredArtworks.length;
-            const artworkNoun = filteredArtworks.length === 1 ? 'artwork' : 'artworks';
-            const visibleGalleryCards = filteredArtworks.filter(artwork => !window.ArtSoulArtworkCard?.isHidden?.(artwork));
+            const candidateCards = filteredArtworks.filter(artwork => !window.ArtSoulArtworkCard?.isHidden?.(artwork));
             const rememberRegistrations = React.useCallback(page => {
                 const byId = new Map((artworkCorpus || []).map(card => [card.id, card]));
                 setRegistrations(previous => {
@@ -97,9 +97,18 @@ const { useState, useEffect, useMemo, useRef } = React;
             function galleryArtworkHref(artwork) {
                 const receipt = registrations.find(row => row.core_address === artworkCorpus?.receipt_catalog?.core_address &&
                     row.nft_address === artworkCorpus?.receipt_catalog?.nft_address && sameGalleryRegistration(artwork, row));
+                if (ordinaryRelease()) {
+                    const row = receipt || artwork;
+                    return reviewedPair(row.core_address, row.nft_address) ? window.ArtSoulArtworkUrl.artworkPath(row.id, row) : '';
+                }
                 return receipt ? window.ArtSoulArtworkUrl.artworkPath(receipt.id, receipt) :
                     window.ArtSoulArtworkCard?.detailHref?.(artwork) || window.ArtSoulArtworkUrl.artworkPath(artwork.id, artwork);
             }
+
+            const visibleGalleryCards = ordinaryRelease() ? candidateCards.filter(card =>
+                (galleryArtworkHref(card) || '').includes('?core_address=') && !earlierRecord(card)) : candidateCards;
+
+            const artworkNoun = visibleGalleryCards.length === 1 ? 'artwork' : 'artworks';
 
             function previewUrl(artwork) {
                 return window.ArtSoulArtworkCard?.mediaUrl?.(artwork) || artwork.file_url;
@@ -426,11 +435,24 @@ const { useState, useEffect, useMemo, useRef } = React;
                     searchQuery.trim() !== '';
             }
 
+            const pilot = ordinaryRelease();
+            if (pilot && new URLSearchParams(location.search).get('archive') === '1') {
+                const records = (artworkCorpus || []).filter(earlierRecord);
+                return <section><h1>Earlier catalog</h1><p>View-only artwork records.</p><a href="/gallery#all">Return to gallery</a>
+                    {loading || loadError || !records.length ? <p role="status">{loading ? 'Loading…' :
+                        loadError ? 'Archive temporarily unavailable.' : 'No verified earlier records in this catalog page.'}</p> :
+                        <ul>{records.map(row => <li key={row.id}><a href={window.ArtSoulArtworkUrl.artworkPath(row.id, row)}>
+                            {row.title || 'Artwork #' + row.artwork_id}</a></li>)}</ul>}
+                </section>;
+            }
             return (
                 <>
+                        {pilot && !loading && !reviewedPair(artworkCorpus?.receipt_catalog?.core_address, artworkCorpus?.receipt_catalog?.nft_address) &&
+                            <p role="status">The registration catalog is temporarily unavailable.</p>}
+                        {pilot && <a href="/gallery?archive=1">Earlier catalog · View only</a>}
                         <div data-visit-slot="gallery-filter" hidden />
-                        {artworkCorpus?.receipt_catalog && activeTab === 'all' && !hasActiveFilters() && sortBy === 'discovery' &&
-                            <RegistrationRecords issuer={artworkCorpus.receipt_catalog} galleryCards={visibleGalleryCards} onRegistrations={rememberRegistrations} />}
+                        {artworkCorpus?.receipt_catalog && (!pilot || reviewedPair(artworkCorpus.receipt_catalog.core_address, artworkCorpus.receipt_catalog.nft_address)) && activeTab === 'all' && !hasActiveFilters() && sortBy === 'discovery' &&
+                            <RegistrationRecords issuer={artworkCorpus.receipt_catalog} galleryCards={candidateCards} onRegistrations={rememberRegistrations} />}
                         {/* Filters */}
                         <div className="gallery-filter-panel rounded-xl">
                             <div className="gallery-tab-row" ref={galleryTabsRef} role="group" aria-label="Artwork categories">
@@ -581,8 +603,8 @@ const { useState, useEffect, useMemo, useRef } = React;
                                     : isSearchPending
                                     ? 'Filtering loaded artworks...'
                                     : isGlobalSearch
-                                    ? `Showing ${filteredArtworks.length} loaded ${artworkNoun} for “${debouncedSearchQuery.trim()}”. Filtering loaded artworks. Use the header search for all art and artist profiles.`
-                                    : `Showing ${filteredArtworks.length} ${artworkNoun} in ${GALLERY_TABS.find(tab => tab.id === activeTab)?.label || 'Discover'}`}
+                                    ? `Showing ${visibleGalleryCards.length} loaded ${artworkNoun} for “${debouncedSearchQuery.trim()}”. Filtering loaded artworks. Use the header search for all art and artist profiles.`
+                                    : `Showing ${visibleGalleryCards.length} ${artworkNoun} in ${GALLERY_TABS.find(tab => tab.id === activeTab)?.label || 'Discover'}`}
                             </div>
                             </>}
                         </div>
@@ -615,8 +637,8 @@ const { useState, useEffect, useMemo, useRef } = React;
                         )}
                         {initialLoad ? (
                             <CardGridSkeleton className="gallery-results-grid" />
-                        ) : (loadError || failedPreviewCount > 0) && filteredArtworks.length === 0 ? null
-                        : filteredArtworks.length === 0 ? (
+                        ) : (loadError || failedPreviewCount > 0) && visibleGalleryCards.length === 0 ? null
+                        : visibleGalleryCards.length === 0 ? (
                             <div className="gallery-empty-state">
                                 {(() => {
                                     const emptyState = emptyStateForTab(isGlobalSearch ? 'search' : activeTab, hasActiveFilters());

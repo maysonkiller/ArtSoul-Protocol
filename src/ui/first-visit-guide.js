@@ -1,5 +1,7 @@
 import { visitPaths } from './first-visit-paths.js';
 
+import { artistGuideClip, openArtistClip } from './artist-guide-clip.js';
+
 const progressKey = 'artsoul_first_visit_guide_v1';
 const arrivalKey = progressKey + '_arrival';
 
@@ -221,12 +223,18 @@ export function installFirstVisitGuide(win, doc) {
         dismiss();
     }
 
+    function clipButtons() {
+        if (!artistGuideClip) return [];
+        const watch = button('Watch video guide', () => openArtistClip(doc, artistGuideClip, watch));
+        return [watch];
+    }
+
     function choose() {
         const slot = doc.querySelector('[data-visit-slot="docs"]') || panel.parentElement || entry;
         clearStep();
         view = 'choose';
         if (progress?.status !== 'started') remember({ status: 'started' });
-        const buttons = [];
+        const buttons = clipButtons();
         if (progress.goal) buttons.push(button('Resume guide', () => go(progress), true));
         for (const [goal, path] of Object.entries(visitPaths)) {
             buttons.push(button(path.label, () => go({ status: 'started', goal, step: 0 })));
@@ -343,7 +351,7 @@ export function installFirstVisitGuide(win, doc) {
     } else if (!progress && remember({ status: 'seen' })) {
         view = 'welcome';
         card(entry, 'Welcome to ArtSoul', 'Would you like a short guide to exploring or creating art?', [
-            button('Start', choose, true), button('Skip', () => end('skipped'))
+            button('Start', choose, true), ...clipButtons(), button('Skip', () => end('skipped'))
         ], false);
     } else {
         idle();

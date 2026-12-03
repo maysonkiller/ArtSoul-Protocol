@@ -133,7 +133,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         if (!urls.every(Boolean)) throw new InputError('Configure both independent ordinary RPC endpoints.');
         const providers = urls.map(sequencedRead);
         const origin = { fromBlock: Number(start), previousBlockHash: predecessor.toLowerCase() };
-        const maxBlocks = Number(process.env.ARTSOUL_ORDINARY_RANGE_BLOCKS ?? 1000);
+        const maxBlocks = Number(process.env.ARTSOUL_ORDINARY_RANGE_BLOCKS ?? 200);
         const catchupMs = Number(process.env.ARTSOUL_ORDINARY_CATCHUP_DELAY_MS ?? 1000);
         if (mode === '--follow' && (!Number.isSafeInteger(catchupMs) || catchupMs < 1000 || catchupMs > 60000)) {
             throw new InputError('Use a catch-up delay between 1000 and 60000 milliseconds.');
