@@ -29,6 +29,8 @@ The local EVM suite for the two collection auction formats and mint-place escrow
 
 ## Hosting and contract routing
 
+On December 3, Vercel built commit `3791d011` from Git for the release branch. The first preview served the prototype. After selecting the replacement addresses for this branch's preview environment only, deployment `dpl_EpGGs49AohtceDV98AyW5Z5vU6A4` reached READY. Its served browser configuration selected Core `0xc4b756b6e3714e4bab6e7dd4965400f390403cd2` and paired NFT `0x810dd5459c9cc5d82f13f8d52545a654ec0bbe4c` on 84532 with no prototype project token. The production domain continued to serve the prototype. Requests to the preview's registration catalog and scoped indexer status returned HTTP 404. Completing those two hosted reads and a new wallet publication remains necessary for public discovery. [Preview deployment](https://vercel.com/maysonkiller-be9112b5/artsoul/EpGGs49AohtceDV98AyW5Z5vU6A4)
+
 At 13:00 UTC, the apex domain resolved in Vercel to the ready production deployment `dpl_4NCN8RjfEqxmf4XBfyZ6GjrMyJdn`, commit `0b2d55d530ac7a730ecd069bbda41946862af7a6`, in `dub1` (Dublin). The unscoped public indexer reported Base Sepolia healthy and Ethereum Sepolia stopped by design. The issuer-specific response did not identify a live worker for the new Core. A healthy response for the existing chain cannot establish that the replacement pair is being indexed.
 
 A read-only inspection on the indexer host found checkout `5529973e41b29ca6ed62662c2e8fae17242bda2f` on `main`. PM2 listed the existing `artsoul-base-sepolia` process online for 17 days, with zero restarts over its current run, and `artsoul-eth-sepolia` stopped. No additional issuer worker was listed in PM2. The website and the worker are deployed separately.

@@ -228,7 +228,7 @@ test('Phase 18.7b classifies tracked public tables while private tables have the
     'artsoul_private.banner_terms_reviews', 'artsoul_private.genesis_grant_batches', 'artsoul_private.genesis_grants', 'artsoul_private.genesis_issuers', 'artsoul_private.identity_applications', 'artsoul_private.notification_reorg_identities',
     'artsoul_private.ordinary_issuers', 'artsoul_private.ordinary_nft_ranges', 'artsoul_private.ordinary_nft_transfers',
     'artsoul_private.ordinary_primary_credits', 'artsoul_private.ordinary_registration_ranges', 'artsoul_private.ordinary_registrations', 'artsoul_private.ordinary_resale_purchases',
-    'artsoul_private.ordinary_runner_up_observations', 'artsoul_private.ordinary_settlements']);
+    'artsoul_private.ordinary_runner_up_observations', 'artsoul_private.ordinary_settlements', 'artsoul_private.ordinary_worker_status']);
 });
 
 test('collection origin review decisions expose only a restricted read path to the server', () => {
