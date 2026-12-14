@@ -817,10 +817,11 @@ body.future .artwork-page-compact-action {
     --aura-band: .8125rem;
     isolation: isolate;
     box-sizing: border-box;
-    padding: var(--aura-band);
 }
-.future .artsoul-artwork-card:has(> .artsoul-aura-caption) :is(.artsoul-card-menu, .artsoul-card-countdown, .artsoul-card-status) {
-    margin: var(--aura-band);
+/* Artwork captions paint on the edge. Padding the card itself changes
+   container queries, title size and the wrapping of prices in a mixed row. */
+.future .artsoul-aura-frame:not(.artsoul-artwork-card):has(> .artsoul-aura-caption) {
+    padding: var(--aura-band);
 }
 .future .artwork-detail-frame:has(> .artsoul-aura-caption) {
     --aura-band: clamp(1rem, 1.35vw, 1.375rem);
@@ -871,6 +872,7 @@ body:is(.classic,.future) :is(.artsoul-card-title,.artsoul-card-creator,.home-sh
 }
 .future .artsoul-aura-caption > span {
     position: absolute;
+    font-size: inherit;
     bottom: calc((var(--aura-band) - 1em) / 2);
     left: 50%;
     transform: translateX(-50%);
@@ -3493,10 +3495,7 @@ html:has(.wallet-nft-dialog[open]) { overflow: hidden; scrollbar-gutter: stable;
 }
 
 @media (max-width: 400px) {
-    .artsoul-card-menu { top: 4px; left: 4px; right: 4px; }
     .artsoul-artwork-card:has(.artsoul-card-menu) .artsoul-card-countdown {
-        top: 4px;
-        left: 4px;
         min-width: 0;
         padding: 3px 4px;
         font-size: 10px;
@@ -9903,16 +9902,21 @@ body:is(.classic, .future) .artsoul-artwork-card {
     display: flex;
     flex-direction: column;
 }
-body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-media {
+body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-preview {
     aspect-ratio: 4 / 3;
-    min-height: 144px;
-    flex: 0 0 auto;
+    min-height: 180px;
+    box-sizing: border-box;
+}
+body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-media {
+    height: 100%;
+    min-height: 0;
+    aspect-ratio: auto;
 }
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-body {
     position: static;
     min-height: 104px;
-    padding: 12px 14px;
-    gap: 6px;
+    padding: 12px 18px 19px;
+    gap: 5px;
     flex: 1 0 auto;
 }
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-title {
@@ -9934,18 +9938,27 @@ body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-creator {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+body:is(.classic, .future) .artsoul-artwork-card :is(.artsoul-identity-name, .artsoul-identity-name > span, .artsoul-card-price > span) {
+    font-size: inherit;
+    line-height: inherit;
+}
+body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-identity-check {
+    font-size: inherit;
+    line-height: 1.08;
+}
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-meta {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     flex-wrap: wrap;
-    margin-top: auto;
-    padding-top: 10px;
-    gap: 4px 8px;
+    margin-top: 0;
+    padding-top: 9px;
+    gap: 4px 6px;
     font-size: 12px;
 }
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-price-label {
     color: var(--c-text-muted);
+    font-size: inherit;
     line-height: 1.4;
 }
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-price {
@@ -9970,13 +9983,16 @@ body:is(.classic, .future) .artsoul-card-price-mark {
     background: var(--c-brand-mark-background);
     object-fit: contain;
 }
+body:is(.classic, .future) .artsoul-artwork-card :is(.artsoul-card-menu, .artsoul-card-status, .artsoul-card-countdown) {
+    margin: 6px;
+}
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-status {
     position: absolute;
     top: 12px;
     left: 12px;
     z-index: 3;
     pointer-events: none;
-    max-width: calc(100% - 76px);
+    max-width: calc(100% - 88px);
     min-height: 23px;
     padding: 4px 8px;
     border: 1px solid var(--c-border);
@@ -10006,23 +10022,39 @@ body:is(.classic, .future) .artsoul-artwork-card :is(.artsoul-card-media-badge, 
     line-height: 1.25;
     pointer-events: none;
 }
-@container (max-width: 250px) {
-    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-media { aspect-ratio: 1; }
-    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-body { padding: 12px; }
-    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-title { font-size: 15px; }
+@container (max-width: 265px) {
     body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-price { font-size: 12px; }
+    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-meta { gap: 3px 4px; }
 }
-@media (min-width: 769px) {
-    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-media {
-        aspect-ratio: 3 / 2;
-        /* Two action buttons above and playback below must remain separate. */
-        min-height: 168px;
+@container (max-width: 250px) {
+    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-preview { aspect-ratio: 1; }
+    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-title { font-size: 15px; }
+}
+@container (max-width: 230px) {
+    /* Keep the byline accessible while making room for the name and role. */
+    .artsoul-card-creator:has(.artsoul-founder-label) .artsoul-creator-prefix {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
     }
 }
-@container (max-width: 175px) {
-    body:is(.classic, .future) .artsoul-artwork-card .saved-button-overlay { top: 52px; left: auto; right: 4px; }
+@media (min-width: 769px) {
+    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-preview { aspect-ratio: 3 / 2; }
+}
+@container (max-width: 195px) {
+    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-menu {
+        inset: 9px 9px auto;
+    }
     body:is(.classic, .future) .artsoul-artwork-card :is(.artsoul-card-status, .artsoul-card-countdown) {
-        top: 5px; left: 5px; right: auto; max-width: calc(100% - 56px); padding: 3px 5px; font-size: 10px;
+        top: 9px; left: 9px; right: auto; max-width: calc(100% - 78px); padding: 3px 5px; font-size: 10px;
+    }
+    body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-countdown {
+        min-width: 0;
+        white-space: normal;
+        text-align: center;
+        line-height: 1.25;
     }
     body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-meta { flex-direction: column; }
 }
@@ -10488,7 +10520,7 @@ body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-preview {
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-preview .saved-button-overlay {
     top: auto !important;
     left: auto !important;
-    right: 8px !important;
+    right: max(8px, calc(var(--aura-band, 0px) + 4px)) !important;
     bottom: 8px !important;
     z-index: 4;
 }
@@ -10497,7 +10529,7 @@ body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-preview .saved-bu
 body:is(.classic, .future) .artsoul-artwork-card :is(.artsoul-card-media-badge, .artsoul-card-audio-label) {
     top: auto !important;
     bottom: 20px !important;
-    left: 8px !important;
+    left: max(8px, calc(var(--aura-band, 0px) + 4px)) !important;
 }
 body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-media-controls {
     /* Touch and reduced-motion styles clear transforms during a press. Keep
@@ -10512,18 +10544,19 @@ body:is(.classic, .future) .artsoul-artwork-card .artsoul-card-media-controls {
    desktop grids. Reserve the cover above the controls while Saved loads. */
 body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(calc(var(--preview-touch-size) + 2px), 1fr);
+    container-type: inline-size;
+    padding: var(--aura-band, 0px) var(--aura-band, 0px) 0;
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
     align-items: center;
-    background: var(--c-surface);
+    background: var(--c-bg);
     --preview-touch-size: 44px;
-    --preview-ratio: 4 / 3;
 }
 .artsoul-card-preview:has(.artsoul-card-media-controls)::before {
     content: '';
-    grid-area: 1 / 1 / 2 / -1;
-    width: 100%;
-    aspect-ratio: var(--preview-ratio);
-    background: var(--c-bg);
+    grid-area: 2 / 3;
+    width: calc(var(--preview-touch-size) + 2px);
+    height: var(--preview-touch-size);
 }
 body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) :is(.artsoul-card-media, .artsoul-card-audio) {
     display: contents;
@@ -10537,9 +10570,14 @@ body:is(.classic, .future) .artsoul-card-preview .artsoul-card-media-video :is(v
     object-fit: contain;
 }
 .artsoul-card-preview .artsoul-card-audio-avatar {
+    position: absolute;
     grid-area: 1 / 1 / 2 / -1;
-    place-self: center;
-    max-height: 100%;
+    inset: 0;
+    margin: auto;
+    /* A spinning disc must clear the footer even at 45 degrees. */
+    width: auto;
+    max-width: min(48%, 150px);
+    max-height: 70%;
 }
 body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) :is(.artsoul-card-media-badge, .artsoul-card-audio-label, .artsoul-card-media-controls, .saved-button-overlay) {
     position: relative;
@@ -10580,9 +10618,6 @@ body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-control
     min-height: var(--preview-touch-size);
     flex-basis: var(--preview-touch-size);
 }
-@container (max-width: 250px) {
-    body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) { --preview-ratio: 1; }
-}
 @container (max-width: 185px) {
     body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) :is(.artsoul-card-media-badge, .artsoul-card-audio-label) {
         padding-inline: 0 !important;
@@ -10597,35 +10632,15 @@ body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-control
     }
 }
 @container (max-width: 169px) {
-    body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) { --preview-touch-size: 36px; }
-}
-/* On desktop, share the total 3:2 preview height with image-only cards. */
-@media (min-width: 769px) and (pointer: fine), (min-width: 1001px) {
-    body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) {
-        aspect-ratio: 3 / 2;
-        min-height: 168px;
-        grid-template-rows: minmax(0, 1fr) auto;
-        --preview-ratio: auto;
-    }
+    .artsoul-card-preview:has(.artsoul-card-media-controls)::before,
+    .artsoul-card-preview :is(.artsoul-media-toggle, .artsoul-media-mute, .saved-button-overlay) { --preview-touch-size: 36px; }
 }
 
 /* Where three targets cannot fit alongside the clock, keep both footer rows
    stable even while the bookmark is hidden. */
 @container (max-width: 145px) {
-    body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) {
-        grid-template-rows: minmax(0, 1fr) var(--preview-touch-size) auto;
-    }
     body:is(.classic, .future) .artsoul-card-preview:has(.artsoul-card-media-controls) .artsoul-card-media-controls {
         grid-area: 3 / 1 / 4 / -1;
-    }
-}
-
-/* Leave room for the corners of the rotating disc at 45 degrees. */
-@media (min-width: 769px) and (prefers-reduced-motion: no-preference) {
-    body.future .artsoul-card-preview .artsoul-card-audio-avatar {
-        width: auto;
-        max-width: min(48%, 150px);
-        max-height: 70%;
     }
 }
 

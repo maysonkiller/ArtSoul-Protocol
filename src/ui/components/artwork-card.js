@@ -74,12 +74,23 @@
         return h('span', {className: 'artsoul-founder-label', title: aura.label}, 'Founder');
     }
 
+    function creatorIdentity(h, artwork, aura) {
+        const name = creatorLabel(artwork);
+        const byline = aura?.kind === 'founder'
+            ? [h('span', {className:'artsoul-creator-prefix'}, 'Creator: '), h('span', {}, name)]
+            : ['Creator: ' + name];
+        return h('span', {className:'artsoul-identity-name'}, ...byline);
+    }
+
     function decorateIdentity(title, creator, artwork, aura) {
         const official = officialMark(cardElement, artwork, aura);
         const check = creatorMark(cardElement, artwork);
         for (const [line, ...marks] of [[title, official], [creator, check, founderMark(cardElement, aura)]]) {
             const visible = marks.filter(Boolean);
-            if (visible.length) line.replaceChildren(cardElement('span', {className:'artsoul-identity-name'}, line.textContent), ...visible);
+            if (!visible.length) continue;
+            const name = line.className === 'artsoul-card-creator' ? creatorIdentity(cardElement, artwork, aura)
+                : cardElement('span', {className:'artsoul-identity-name'}, line.textContent);
+            line.replaceChildren(name, ...visible);
         }
     }
 
@@ -1393,7 +1404,7 @@
                 h('div', { className: 'artsoul-card-title-row' },
                     h('h3', { className: 'artsoul-card-title' }, h('span', {className:'artsoul-identity-name'}, artwork.title || 'Untitled Artwork'), officialMark(h, artwork, aura)),
                     reactNetworkMarker(h, artwork)),
-                h('p', { className: 'artsoul-card-creator' }, h('span', {className:'artsoul-identity-name'}, `Creator: ${creatorLabel(artwork)}`), creatorMark(h, artwork), founderMark(h, aura)),
+                h('p', { className: 'artsoul-card-creator' }, creatorIdentity(h, artwork, aura), creatorMark(h, artwork), founderMark(h, aura)),
                 h('div', { className: 'artsoul-card-meta' },
                     h('span', { className: `artsoul-card-status artsoul-card-status-${status.key}` }, status.label),
                     h('span', { className: 'artsoul-card-price-label' }, summary.label),

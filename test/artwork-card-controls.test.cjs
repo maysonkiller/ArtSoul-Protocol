@@ -239,7 +239,8 @@ test('both renderers keep playback between the clock and Saved below the cover o
     for (const [column, selector] of ['.artsoul-card-audio-label)', '.artsoul-card-media-controls', '.saved-button-overlay'].entries()) {
         assert.ok(footer.includes(selector + ' { grid-column: ' + (column + 1) + ';'), selector);
     }
-    assert.match(footer, /@media \(min-width: 769px\)[^{]+\{\s*[^{}]+\.artsoul-card-preview:has\(\.artsoul-card-media-controls\)\s*\{[^}]*grid-template-rows: minmax\(0, 1fr\) auto;/);
+    assert.match(footer, /^[^{]+\{[^}]*grid-template-rows: minmax\(0, 1fr\) auto;/);
+    assert.match(footer, /::before \{[^}]*grid-area: 2 \/ 3;/, 'reserve the bookmark slot before it loads');
 });
 
 test('decorative disc rotation is limited to Future when the reader allows motion', () => {
