@@ -114,3 +114,18 @@ test('the first paint already has seasonal controls and a reserved countdown slo
     assert.match(css, /@media \(min-width:1001px\) and \(hover:hover\) and \(pointer:fine\) \{\s*body\[data-as-season="newyear"\] \.site-header \.site-header-shell/);
     assert.doesNotMatch(css, /\.site-header-shell\{padding-top:(?:29|38)px/);
 });
+
+test('slow routes paint the real heading before the module without enabling placeholder actions', () => {
+    for (const [page, text] of [['profile', 'Connect your wallet to view your profile'], ['docs-protocol', 'How it works'], ['admin', 'Admin panel']]) {
+        const html = fs.readFileSync(page + '.html', 'utf8');
+        const entry = fs.readFileSync('src/entries/' + page + '.jsx', 'utf8');
+        const early = html.split('/src/entries/' + page + '.jsx')[0].split('id="app"')[1];
+        assert.ok(early.includes(text + '</h1>') && entry.includes(text + '</h1>'), page);
+        assert.match(early, /aria-busy="true"/);
+        if (page === 'profile') {
+            const guest = early.split('id="profileGuestFrame"')[1].split('</template>')[0];
+            assert.match(guest, /<button [^>]+disabled>Connect Wallet<\/button>/);
+            assert.match(early, /viewAddress \|\| walletHint[\s\S]*else if \(app\)[\s\S]*getElementById\('profileGuestFrame'\)/);
+        } else assert.doesNotMatch(early, /<button|<input|<form/);
+    }
+});

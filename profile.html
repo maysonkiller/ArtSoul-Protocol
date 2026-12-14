@@ -304,6 +304,17 @@
     </header>
     <script>window.ArtSoulHeaderPrepaint?.hydrate(document.getElementById('navButtons'));</script>
     <div id="app"></div>
+    <template id="profileGuestFrame">
+        <div class="min-h-screen profile-page">
+            <main class="site-page-container py-12" aria-busy="true">
+                <section class="profile-connect-state max-w-xl mx-auto p-8 text-center">
+                    <h1 class="text-2xl font-semibold mb-3">Connect your wallet to view your profile</h1>
+                    <p class="text-sm opacity-70 mb-6">View your creations, auctions, sales and collected NFTs.</p>
+                    <button type="button" class="btn-main" disabled>Connect Wallet</button>
+                </section>
+            </main>
+        </div>
+    </template>
     <template id="profileInitialSkeleton">
         <div class="min-h-screen" data-profile-static-skeleton>
             <main class="artsoul-wait-stage">
@@ -333,6 +344,8 @@
             }
             if (app && template && /^0x[a-f0-9]{40}$/i.test(viewAddress || walletHint)) {
                 app.appendChild(template.content.cloneNode(true));
+            } else if (app) {
+                app.appendChild(document.getElementById('profileGuestFrame').content.cloneNode(true));
             }
         })();
     </script>
