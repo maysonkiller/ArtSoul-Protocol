@@ -222,7 +222,7 @@ test('React card also places Saved inside the media preview, independent of card
     }
 });
 
-test('media footer alignment keeps full-size controls on wide cards and a two-row fallback on narrow cards', () => {
+test('both renderers keep playback between the clock and Saved below the cover on desktop and mobile', () => {
     const section = css.slice(css.lastIndexOf('/* Owner layout review 2026-11-16:'));
     assert.match(section, /\.artsoul-card-preview[\s\S]*?position: relative;/);
     assert.match(section, /\.saved-button-overlay\s*\{[\s\S]*?bottom: 8px !important;/);
@@ -232,7 +232,14 @@ test('media footer alignment keeps full-size controls on wide cards and a two-ro
     assert.match(controls, /width: max-content;/);
     assert.match(controls, /margin-inline: auto;/);
     assert.doesNotMatch(controls, /(?:transform|translate)\s*:/, 'a touch press must keep the buttons in the same position');
-    assert.match(section, /@container \(max-width: 215px\)[\s\S]*?bottom: 56px !important;/);
+    assert.doesNotMatch(css, /\.artsoul-card-media-controls\s*\{[^}]*bottom:\s*56px/);
+    const footer = section.slice(section.indexOf('.artsoul-card-preview:has(.artsoul-card-media-controls)')).replace(/\s+/g, ' ');
+    assert.match(footer, /^[^{]+\{[^}]*display: grid;/);
+    assert.match(footer, /:is\(\.artsoul-card-media-badge, \.artsoul-card-audio-label, \.artsoul-card-media-controls, \.saved-button-overlay\)\s*\{[^}]*grid-row: 2;/);
+    for (const [column, selector] of ['.artsoul-card-audio-label)', '.artsoul-card-media-controls', '.saved-button-overlay'].entries()) {
+        assert.ok(footer.includes(selector + ' { grid-column: ' + (column + 1) + ';'), selector);
+    }
+    assert.match(footer, /@media \(min-width: 769px\)[^{]+\{\s*[^{}]+\.artsoul-card-preview:has\(\.artsoul-card-media-controls\)\s*\{[^}]*grid-template-rows: minmax\(0, 1fr\) auto;/);
 });
 
 test('decorative disc rotation is limited to Future when the reader allows motion', () => {
@@ -387,8 +394,8 @@ test('controls isolate click, pointer, mouse, touch, and drag events', () => {
     assert.match(source, /onPointerDown:\s*stopCardPropagation/);
 });
 
-test('desktop playback auto-hides overlays while mobile forces them visible and static', () => {
-    assert.match(css, /artsoul-artwork-card:not\(:hover\)[\s\S]*data-playing="true"/);
+test('desktop playback leaves the footer actionable when the cursor moves away and mobile keeps it static', () => {
+    assert.doesNotMatch(css, /\.artsoul-artwork-card:not\(:hover\)[^{}]*\[data-playing="true"\] \.artsoul-card-media-controls\s*\{[^}]*opacity:\s*0/);
     assert.match(css, /@media \(max-width:\s*768px\)[\s\S]*animation-duration:\s*0s !important;/);
     assert.match(css, /artsoul-card-media-controls,[\s\S]*artsoul-card-media-badge[\s\S]*opacity:\s*1 !important;/);
 });
