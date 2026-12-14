@@ -84,12 +84,33 @@ test('theme-dependent React entries initialize from the prepaint theme', () => {
 });
 
 test('page fonts do not replace already painted fallback text after a slow download', () => {
+    const fontCss = fs.readFileSync('src/styles/inter.css', 'utf8');
+    const faces = [...fontCss.matchAll(/@font-face\s*\{([^}]+)\}/g)];
+    assert.equal(faces.length, 7);
+    for (const [, face] of faces) {
+        assert.match(face, /font-weight: 300 700;/);
+        assert.match(face, /font-display: optional;/);
+        const path = face.match(/url\((\/fonts\/inter-v21\/inter-[a-z-]+\.woff2)\)/)[1];
+        assert.equal(fs.readFileSync('public' + path).toString('ascii', 0, 4), 'wOF2', path);
+    }
     for (const page of [...pages, 'visual-lab']) {
         const html = fs.readFileSync(`${page}.html`, 'utf8');
-        const fonts = [...html.matchAll(/href="(https:\/\/fonts\.googleapis\.com\/[^"]+)"/g)];
-        assert.equal(fonts.length, 1, page);
-        const request = new URL(fonts[0][1]);
-        assert.equal(request.searchParams.get('family'), 'Inter:wght@300;400;500;600;700', page);
-        assert.equal(request.searchParams.get('display'), 'optional', page);
+        assert.doesNotMatch(html, /fonts\.(googleapis|gstatic)\.com/, page);
+        assert.equal((html.match(/href="\/src\/styles\/inter\.css"/g) || []).length, 1, page);
+        assert.match(html, /rel="preload" href="\/fonts\/inter-v21\/inter-latin\.woff2" as="font" type="font\/woff2" crossorigin/, page);
     }
+});
+
+test('the first paint already has seasonal controls and a reserved countdown slot', () => {
+    const vite = fs.readFileSync('vite.config.js', 'utf8');
+    const js = fs.readFileSync('artsoul-seasonal-preview.js', 'utf8');
+    const css = fs.readFileSync('artsoul-seasonal-preview.css', 'utf8');
+    assert.match(vite, /<script data-header-prepaint>/);
+    assert.match(vite, /<\/header><div id="as-countdown-ribbon"/);
+    assert.match(js, /DOC\.getElementById\('as-countdown-ribbon'\)/);
+    assert.doesNotMatch(js.match(/const selectors=\[([\s\S]*?)\];/)[1], /site-header|site-primary-nav/);
+    assert.doesNotMatch(js, /syncAccount\(|as-living-account-host/);
+    assert.match(css, /\.site-header-actions :is\(\.site-search-button,\.artsoul-voice-button,\.notification-inbox > \.notification-toggle,\.site-theme-toggle\)/);
+    assert.match(css, /@media \(min-width:1001px\) and \(hover:hover\) and \(pointer:fine\) \{\s*body\[data-as-season="newyear"\] \.site-header \.site-header-shell/);
+    assert.doesNotMatch(css, /\.site-header-shell\{padding-top:(?:29|38)px/);
 });

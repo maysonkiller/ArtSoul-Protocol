@@ -24,23 +24,18 @@
   const fire=elt('canvas',{id:'as-fireworks','aria-hidden':'true'});BODY.appendChild(fire);
   const toast=elt('div',{id:'as-midnight-toast',role:'status','aria-live':'polite'});BODY.appendChild(toast);
   const header=DOC.querySelector('header.site-header')||DOC.querySelector('header');
-  const lights=elt('div',{id:'as-header-ornament','aria-hidden':'true'});
-  const wire=elt('span',{class:'as-wire'});lights.appendChild(wire);
-  const palette=['#ffd9a9','#f0b6b7','#cce9dd','#c5d9ff','#efd5a9'];
-  for(let i=0;i<30;i++){const bulb=elt('span',{class:'as-bulb'});bulb.style.setProperty('--x',((i+.5)/30*100).toFixed(2)+'%');bulb.style.setProperty('--bulb',palette[(i*7)%palette.length]);bulb.style.setProperty('--delay',(-i*.21).toFixed(2)+'s');lights.appendChild(bulb)}
-  if(header){if(getComputedStyle(header).position==='static')header.classList.add('as-living-header-position');header.appendChild(lights);}
-  const ribbon=elt('div',{id:'as-countdown-ribbon',role:'timer','aria-label':'Countdown to New Year in Warsaw'});
+  const ribbon=DOC.getElementById('as-countdown-ribbon')||elt('div',{id:'as-countdown-ribbon',role:'timer','aria-label':'Countdown to New Year in Warsaw'});
   ribbon.innerHTML='<div class="as-ribbon-title"><b id="as-ribbon-heading"></b><span id="as-ribbon-zone"></span></div><div class="as-clock" id="as-clock"><strong id="as-days">00</strong><span id="as-days-label">DAYS</span><strong id="as-hours">00</strong><span>:</span><strong id="as-minutes">00</strong><span>:</span><strong id="as-seconds">00</strong></div><span class="as-ribbon-small" id="as-clock-label">Europe/Warsaw</span><span class="as-preview-badge" id="as-preview-badge">ARTSOUL 2027</span>';
-  if(header)header.insertAdjacentElement('afterend',ribbon);else BODY.prepend(ribbon);
+  if(!ribbon.isConnected){if(header)header.insertAdjacentElement('afterend',ribbon);else BODY.prepend(ribbon)}
   const panelButton=elt('button',{id:'as-scene-button',type:'button','aria-expanded':'false','aria-haspopup':'dialog','aria-controls':'as-scene-panel'});
   panelButton.innerHTML='<span class="as-mode-indicator" aria-hidden="true"></span><span id="as-mode-label">Atmosphere</span><span aria-hidden="true">⌄</span>';
   BODY.appendChild(panelButton);
   const panel=elt('section',{id:'as-scene-panel',role:'dialog','aria-modal':'false','aria-label':'Seasonal studio','data-open':'false'});
   panel.innerHTML='<div class="as-panel-top"><h2 id="as-panel-title">Seasonal studio</h2><button class="as-panel-close" type="button" id="as-close">✕</button></div><div class="as-mode-grid" role="group" aria-label="Seasonal appearance"><button type="button" class="as-mode-option" data-mode="original">Original</button><button type="button" class="as-mode-option" data-mode="winter">Winter</button><button type="button" class="as-mode-option" data-mode="newyear">New Year</button></div><div class="as-panel-snow-row"><span id="as-snow-label">Snowfall</span><button class="as-snow-button" id="as-snow-toggle" type="button" aria-pressed="true">Snow on</button></div><button class="as-preview-button" id="as-preview-fireworks" type="button">See New Year fireworks</button><p class="as-panel-note" id="as-panel-note">Visual atmosphere only</p>';
   BODY.appendChild(panel);
-  const scene=elt('section',{id:'as-solstice-scene','aria-label':'ArtSoul New Year light installation'});
+  const scene=DOC.getElementById('as-solstice-scene')||elt('section',{id:'as-solstice-scene','aria-label':'ArtSoul New Year light installation'});
   scene.innerHTML='<div class="as-scene-copy"><div class="as-scene-kicker" id="as-scene-cap"></div><h2 class="as-scene-title" id="as-scene-title"></h2><p class="as-scene-desc" id="as-scene-desc"></p></div><canvas id="as-tree-canvas" aria-hidden="true" width="255" height="226"></canvas><div class="as-scene-side" id="as-scene-side"></div>';
-  const hero=DOC.querySelector('.home-hero');if(hero){hero.insertAdjacentElement('afterend',scene)}else{scene.classList.add('as-scene-internal');BODY.appendChild(scene)}
+  const hero=DOC.querySelector('.home-hero');if(hero){if(!scene.isConnected)hero.insertAdjacentElement('afterend',scene)}else{scene.classList.add('as-scene-internal');BODY.appendChild(scene)}
   const byId=id=>DOC.getElementById(id);
   const modeButtons=[...panel.querySelectorAll('[data-mode]')];
   let panelOpen=false,lastFocus=null,clampedPosition=null;
@@ -206,9 +201,6 @@
      wallet/payment logic is used. All offsets are CSS pixels measured at rest. */
   const surfaceRecords=new Map();
   const selectors=[
-    '.site-header .logo-link','.site-primary-nav a','.site-header .mobile-nav a',
-    '.site-header .site-header-actions button','.site-header .site-header-nav button',
-    '.site-header .avatar-button','.site-header .menu-button','.site-header .mobile-menu-button',
     '.home-section-link','.publication-type-nav a','.launch-topline a',
     'main :is(a,button)', '.home-hero-actions a',
     ':is(.site-page-container,.gallery-page-main,.artwork-page-shell,.launch-page,.protocol-admin-root) :is(.home-showcase,.profile-card,.auction-card,.collection-card,.artwork-card,.artsoul-artwork-card,.nft-card,.artwork-tile,.artwork-detail-card,.gallery-card,.artwork-preview-card,.featured-artwork,.publish-panel,.home-highlight-card,.docs-card,.info-card,.feature-card,.collection-tile,.launch-hero,.launch-card,.admin-card,.metric-card,.dashboard-card,.artwork-page-panel,.auction-detail-panel,.profile-gallery-panel,.profile-collection-panel,.gallery-filter-panel)',
@@ -216,7 +208,7 @@
   ];
   const targetSelector=selectors.join(',');
   const excluded='form,[role="dialog"],[role="menu"],[popover],dialog,.notification-panel,.upload-zone,.wallet-modal,.appkit-modal,.payment-modal,[data-checkout],[data-confirmation],.avatar-info,.avatar-dropdown-menu,.artsoul-wait,.artsoul-add-new-card,#as-scene-panel,#as-solstice-scene,#as-countdown-ribbon';
-  const own='[data-as-living-decor],.as-santa-hat,.as-winter-crest,.as-page-halo';
+  const own='[data-as-living-decor],.as-page-halo';
   const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
   function painted(value){
     if(!value||value==='transparent'||value==='none')return false;
@@ -228,8 +220,7 @@
   function radiusPx(value,extent){const v=parseFloat(value)||0;return value.includes('%')?v*extent/100:v;}
   function surfaceType(el,st,r){
     if(!el.isConnected||el.closest(excluded)||el.closest('[hidden],[aria-hidden="true"]')||st.visibility!=='visible'||Number(st.opacity)<.05||r.width<18||r.height<12)return null;
-    if(el.matches('.site-header .logo-link,.site-primary-nav a,.site-header .mobile-nav a,.publication-type-nav a,.home-section-link,.launch-topline a'))return 'ink';
-    if(el.matches('.site-header .avatar-button'))return 'account';
+    if(el.matches('.publication-type-nav a,.home-section-link,.launch-topline a'))return 'ink';
     if(el.matches('a,button')&&(el.disabled||el.getAttribute('aria-disabled')==='true'))return null;
     const visibleBorder=(parseFloat(st.borderTopWidth)||0)>=.8&&st.borderTopStyle!=='none'&&st.borderTopStyle!=='hidden'&&painted(st.borderTopColor);
     const fill=painted(st.backgroundColor)||(st.backgroundImage!=='none'&&st.backgroundImage.includes('gradient('));
@@ -355,37 +346,11 @@
     }
     return out+'</svg>';
   }
-  let accountHost=null,accountButton=null,accountSizeObserver=null;
-  function removeAccount(){if(accountHost){accountHost.querySelectorAll(':scope > [data-as-living-account]').forEach(x=>x.remove());accountHost.classList.remove('as-living-account-host','as-living-account-position');}accountSizeObserver?.disconnect();accountHost=null;accountButton=null;}
-  function accountMarkup(holiday,id){
-    if(holiday)return '<svg viewBox="0 0 100 86" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><defs><linearGradient id="'+id+'-felt" x1="0" y1="0" x2=".9" y2="1"><stop stop-color="#f56a66"/><stop offset=".32" stop-color="#b91c31"/><stop offset=".7" stop-color="#921126"/><stop offset="1" stop-color="#560b23"/></linearGradient><linearGradient id="'+id+'-fur" x1="0" y1="0" x2=".15" y2="1"><stop stop-color="#fffef9"/><stop offset=".48" stop-color="#f1f1ed"/><stop offset="1" stop-color="#b6c8d4"/></linearGradient><radialGradient id="'+id+'-pom" cx=".25" cy=".2" r=".8"><stop stop-color="#fff"/><stop offset=".55" stop-color="#f7f4ed"/><stop offset="1" stop-color="#bccbd4"/></radialGradient></defs><path d="M19 72 C24 53 35 26 48 14 C59 5 73 4 80 15 C87 25 79 40 88 49 L80 60 C65 52 57 40 57 30 C42 44 39 58 37 67 Z" fill="url(#'+id+'-felt)" stroke="#761327" stroke-width=".8"/><path d="M57 30 C60 18 68 13 76 16 C83 27 75 42 86 49 L80 55 C68 49 58 38 57 30" fill="#6b0c22" opacity=".74"/><path d="M27 65 C34 43 44 23 57 16" fill="none" stroke="#ffb3a0" stroke-width="2.8" opacity=".44" stroke-linecap="round"/><path d="M20 70 Q35 58 50 59 Q65 58 78 69 Q84 73 82 80 Q81 84 76 84 Q65 74 50 73 Q36 73 23 84 Q16 86 15 78 Q14 74 20 70Z" fill="url(#'+id+'-fur)" stroke="#b4c1c7" stroke-width=".7"/><path d="M19 72 Q33 63 49 62 Q66 62 78 72" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="M22 82 Q35 72 50 72 Q65 72 77 82" fill="none" stroke="#8ca5b1" stroke-width="1.2" opacity=".7"/><path d="M82 45 Q87 40 91 44 Q97 45 96 51 Q100 56 94 60 Q94 66 87 64 Q82 67 78 62 Q71 60 75 53 Q74 48 82 45Z" fill="url(#'+id+'-pom)" stroke="#bcc7cf" stroke-width=".65"/><path d="M79 50 Q85 44 91 47" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><g fill="#fff" opacity=".6"><circle cx="29" cy="73" r=".8"/><circle cx="38" cy="68" r=".7"/><circle cx="54" cy="67" r=".75"/><circle cx="66" cy="72" r=".7"/><circle cx="87" cy="54" r=".8"/></g></svg>';
-    // Frost follows the upper arc; the short icicles hang vertically FROM it.
-    return '<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><defs><linearGradient id="'+id+'-ice" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".42" stop-color="#d6f4ff"/><stop offset=".77" stop-color="#8cc9e4"/><stop offset="1" stop-color="#327aa7" stop-opacity=".4"/></linearGradient></defs><path d="M16 30 Q23 21 30 17 Q35 10 43 12 Q48 7 55 10 Q63 9 70 15 Q79 19 84 30 L81 32 Q72 22 64 19 Q54 17 50 17 Q41 17 31 22 Q23 26 18 32Z" fill="url(#'+id+'-ice)" stroke="#d7f4ff" stroke-width=".7"/><path d="M24 25 L24 35 Q25 39 27 36 L30 22 M69 21 L72 39 Q73 43 75 38 L76 26 M80 29 L83 40 L84 31" fill="url(#'+id+'-ice)" stroke="#a6d9ee" stroke-width=".6"/><path d="M27 20 Q39 12 48 12 M54 12 Q66 13 74 20 M72 25 L73 35" stroke="#fff" stroke-width="1.1" stroke-linecap="round" opacity=".84" fill="none"/></svg>';
-  }
-  function syncAccount(){
-    const el=[...DOC.querySelectorAll('.site-header .avatar-button')].find(n=>{const b=n.getBoundingClientRect();return b.width>=20&&b.height>=20&&!n.closest('[hidden],[aria-hidden="true"]');});
-    if(mode==='original'||!el||!el.isConnected||el.closest('[hidden]')){removeAccount();return;}
-    const host=el.closest('.avatar-plaque')||el.parentElement;if(!host)return;
-    if(host!==accountHost||el!==accountButton){removeAccount();accountHost=host;accountButton=el;host.classList.add('as-living-account-host');if(getComputedStyle(host).position==='static')host.classList.add('as-living-account-position');if(typeof ResizeObserver==='function'){accountSizeObserver=new ResizeObserver(scheduleDecoration);accountSizeObserver.observe(host);accountSizeObserver.observe(el);}}
-    const portrait=el.querySelector('[data-avatar-image]')?.getBoundingClientRect();
-    const r=portrait?.width>=20&&portrait.height>=20?portrait:el.getBoundingClientRect(),p=host.getBoundingClientRect();if(r.width<20||r.height<20){host.querySelectorAll(':scope > [data-as-living-account]').forEach(n=>n.remove());return;}
-    const holiday=mode==='newyear',cls=holiday?'as-santa-hat':'as-winter-crest';
-    let ornament=host.querySelector(':scope > [data-as-living-account]');
-    if(!ornament||!ornament.classList.contains(cls)){
-      ornament?.remove();ornament=elt('span',{'class':cls+' as-living-account','data-as-living-account':'true','data-as-living-decor':'true','aria-hidden':'true'});ornament.innerHTML=accountMarkup(holiday,'as-wearable-'+(++svgSerial));host.appendChild(ornament);
-    }
-    const centerX=r.left+r.width/2;
-    const width=Math.min(clamp(r.width*(holiday?1.12:1.15),30,holiday?52:76),Math.max(r.width,2*Math.min(centerX-2,innerWidth-centerX-2))),height=width*(holiday?.86:.50);
-    // The brim's centre y=73 or ice crest y=17 is seated on the circle tangent.
-    const x=r.left+r.width/2-p.left-(parseFloat(getComputedStyle(host).borderLeftWidth)||0),y=r.top-p.top-(parseFloat(getComputedStyle(host).borderTopWidth)||0)-height*(holiday?.82:.34)+1.5;
-    ornament.style.setProperty('--as-wear-x',x.toFixed(2)+'px');ornament.style.setProperty('--as-wear-y',y.toFixed(2)+'px');ornament.style.setProperty('--as-wear-w',width.toFixed(2)+'px');ornament.style.setProperty('--as-wear-h',height.toFixed(2)+'px');
-  }
   const sizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(()=>scheduleDecoration()):null;
   function cleanup(el,rec){rec?.node?.remove();el.classList.remove('as-living-surface','as-living-position','as-living-ink','as-living-round-control');sizeObserver?.unobserve(el);surfaceRecords.delete(el);}
   function measureSurface(el){
-    if(el.matches('.site-header .avatar-button'))return;
     const st=getComputedStyle(el),r=el.getBoundingClientRect(),kind=surfaceType(el,st,r),old=surfaceRecords.get(el);
-    if(!kind||kind==='account'||mode==='original')return old ? {el,old} : null;
+    if(!kind||mode==='original')return old ? {el,old} : null;
     if(kind==='ink')return old?.kind==='ink' ? null : {el,old,kind};
     const key=[kind,mode,Math.round(r.width*2)/2,Math.round(r.height*2)/2,st.borderTopLeftRadius,st.borderTopRightRadius,st.overflowX,st.overflowY].join('|');
     if(old?.key===key&&old.node?.parentNode===el)return;
@@ -434,7 +399,6 @@
     if(document.hidden)return;
     updateHeaderOffset();
     for(const [el,rec] of surfaceRecords){if(mode==='original'||!el.isConnected||!el.matches(targetSelector))cleanup(el,rec);}
-    syncAccount();
     if(mode==='original'){
       surfaceVisibility?.disconnect();
       observedSurfaces.clear();

@@ -112,7 +112,7 @@ export function prioritizePublicPageEntry(html, page) {
 
 // First paint must not depend on a 380KB shared CSS response, particularly on
 // iOS tab restoration. This is a tiny build-time inline shell; no runtime fetch,
-// duplicate theme hex, inline JS or change to the full stylesheet.
+// duplicate theme hex or change to the full stylesheet.
 function inlineCriticalFirstPaintPlugin() {
     return {
         name: 'inline-critical-first-paint',
@@ -120,6 +120,12 @@ function inlineCriticalFirstPaintPlugin() {
             order: 'pre',
             async handler(html) {
                 const shared = await readFile(path.join(root, 'unified-styles.css'), 'utf8');
+                // Resolve the header before the first paint without a parser-blocking request.
+                const bridge = /<script src="\/header-prepaint\.js\?v=\d+"><\/script>/;
+                if (bridge.test(html)) {
+                    const prepaint = await readFile(path.join(root, 'header-prepaint.js'), 'utf8');
+                    html = html.replace(bridge, () => '<script data-header-prepaint>\n' + prepaint + '\n</script>');
+                }
                 return inlineCriticalFirstPaint(html, shared);
             }
         }
@@ -237,6 +243,13 @@ function socialPreviewMetadataPlugin() {
 
 // An additive, build-only preview layer for all 11 multi-page entry points.
 function seasonalPreviewOnlyPlugin() {
+    // Include the light rail in the initial document so it paints with the header.
+    const bulbs = Array.from({length: 30}, (_, index) => {
+        const x = ((index + 0.5) * 100 / 30).toFixed(2);
+        const delay = (-index * 0.21).toFixed(2);
+        return `<span class="as-bulb" style="--x:${x}%;--bulb:var(--seasonal-bulb-${index % 5 + 1});--delay:${delay}s"></span>`;
+    }).join('');
+    const rail = `<div id="as-header-ornament" aria-hidden="true"><span class="as-wire"></span>${bulbs}</div>`;
     return {
         name: 'artsoul-solstice-preview-only',
         apply: 'build',
@@ -248,10 +261,12 @@ function seasonalPreviewOnlyPlugin() {
                 }
                 if (html.includes('artsoul-seasonal-preview.js')) return html;
                 return html.replace('</head>',
-                    '<link rel="stylesheet" href="/artsoul-seasonal-preview.css?v=91">\n</head>')
+                    '<link rel="stylesheet" href="/artsoul-seasonal-preview.css?v=92">\n</head>')
+                    .replace('<div class="home-spotlight ', '<section id="as-solstice-scene" aria-label="ArtSoul New Year light installation"><div></div><canvas id="as-tree-canvas" aria-hidden="true" width="255" height="226"></canvas></section><div class="home-spotlight ')
+                    .replace('</header>', rail + '</header><div id="as-countdown-ribbon" role="timer" aria-label="Countdown to New Year in Warsaw"></div>')
                     .replace(/<body\b[^>]*>(?:\s*<script>document\.body\.classList\.add\([^<]+<\/script>)?/i, body => body + '<script>(function(){var mode="newyear";try{var saved=localStorage.getItem("artsoul_seasonal_preview_mode");if(saved==="original"||saved==="winter")mode=saved}catch{}document.body.dataset.asSeason=document.documentElement.dataset.asSeason=mode})()</script>')
                     .replace('</body>',
-                        '<script src="/artsoul-seasonal-preview.js?v=86" defer></script>\n</body>');
+                        '<script src="/artsoul-seasonal-preview.js?v=92" defer></script>\n</body>');
             }
         }
     };

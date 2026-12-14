@@ -16,13 +16,13 @@
             }
         })();
     </script>
-    <title>Publish Artwork - ArtSoul</title>
-    <meta name="description" content="Publish artwork to ArtSoul, prepare an auction, and keep minting tied to successful collector settlement.">
+    <title>Publish artwork | ArtSoul</title>
+    <meta name="description" content="Upload a work and prepare its auction. The NFT is issued after a successful auction settlement.">
     <link rel="canonical" href="https://artsoulprotocol.com/upload">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="ArtSoul">
-    <meta property="og:title" content="ArtSoul — Publish Artwork">
-    <meta property="og:description" content="Publish original artwork for discovery and prepare an auction on ArtSoul.">
+    <meta property="og:title" content="Publish artwork | ArtSoul">
+    <meta property="og:description" content="Upload a work and prepare its auction. The NFT is issued after a successful auction settlement.">
     <meta property="og:image" content="https://artsoulprotocol.com/artsoul-social-preview-v2.png">
     <meta property="og:image:width" content="1730">
     <meta property="og:image:height" content="909">
@@ -30,16 +30,17 @@
     <meta property="og:image:alt" content="ArtSoul wordmark beside a cyan and violet glass sculpture on a dark background.">
     <meta property="og:url" content="https://artsoulprotocol.com/upload">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="ArtSoul — Publish Artwork">
-    <meta name="twitter:description" content="Publish original artwork for discovery and prepare an auction on ArtSoul.">
+    <meta name="twitter:title" content="Publish artwork | ArtSoul">
+    <meta name="twitter:description" content="Upload a work and prepare its auction. The NFT is issued after a successful auction settlement.">
     <meta name="twitter:image" content="https://artsoulprotocol.com/artsoul-social-preview-v2.png">
     <meta name="twitter:image:alt" content="ArtSoul wordmark beside a cyan and violet glass sculpture on a dark background.">
     <link rel="icon" type="image/jpeg" href="/favicon.jpg?v=3">
     <link rel="shortcut icon" type="image/jpeg" href="/favicon.jpg?v=3">
     <link rel="apple-touch-icon" href="/ARTSOULlogo.png?v=3">
     <script src="/header-prepaint.js?v=12"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=optional" rel="stylesheet">
-    <link rel="stylesheet" href="/unified-styles.css?v=109">
+    <link rel="preload" href="/fonts/inter-v21/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/src/styles/inter.css">
+    <link rel="stylesheet" href="/unified-styles.css?v=115">
     <link rel="stylesheet" href="/button-effects.css?v=6">
     <link rel="stylesheet" href="/mobile-responsive.css?v=5">
     <link rel="stylesheet" href="/performance-optimizations.css?v=3">
@@ -621,7 +622,6 @@
     <main class="upload-page-main site-page-container py-12 max-w-3xl">
         <div class="upload-page-heading text-center">
             <h1 class="text-4xl font-light">Publish Artwork</h1>
-            <p>Prepare artwork for auction discovery</p>
         </div>
 
         <nav class="publication-type-nav" aria-label="Publication type">
@@ -659,8 +659,8 @@
                     <svg viewBox="0 0 24 24" fill="none" class="w-16 h-16 mx-auto mb-4 opacity-50">
                         <path d="M12 3L12 21M12 3L6 9M12 3L18 9M3 15L3 21L21 21L21 15" stroke="currentColor" class="icon-svg"/>
                     </svg>
-                    <p class="text-xl opacity-70 mb-2">Select the artwork you want collectors to discover</p>
-                    <p id="uploadFileHelp" class="text-sm opacity-40">Supports JPG, PNG, WebP, MP4, WebM, GIF, MP3, WAV, OGG, AAC, and M4A. Maximum 50 MB.</p>
+                    <p id="uploadFileLimit" class="text-xl opacity-70 mb-2">Image, video or audio up to 50 MB</p>
+                    <p id="uploadFileHelp" class="text-sm opacity-40">JPG, PNG, WebP, GIF, MP4, WebM, MOV, MP3, WAV, OGG, AAC or M4A</p>
                 </div>
 
                 <!-- File info and preview (shown when file selected) -->
@@ -670,8 +670,8 @@
                         <img id="previewImage" alt="Preview" class="w-full h-auto max-h-96 object-contain bg-black">
                     </div>
                 </div>
-                <button type="button" class="btn-secondary upload-file-picker" aria-describedby="uploadFileHelp fileName fileValidationError">Choose file</button>
-                <p id="fileValidationError" class="validation-message" style="display: none;"></p>
+                <button type="button" class="btn-secondary upload-file-picker" aria-describedby="uploadFileLimit uploadFileHelp fileName fileValidationError">Choose file</button>
+                <p id="fileValidationError" role="alert" class="validation-message" style="display: none;"></p>
             </div>
 
             <section id="aiValuationPanel" class="publish-panel" aria-live="polite">

@@ -13,7 +13,7 @@ const original = [
   ['auctions', 'Discovery-First Auctions', 'd92083cd203c512044b1338a52b196e133f771a4f5cadcb176e7ed5a9faa2c22'],
   ['deposits', 'Deposit-Based Bidding', '53c37e63db6f822569382e1e33fff05e51a11154bb64c6592f04fcd5a187e62a'],
   ['publishing', 'Publishing Artwork', 'd7f2bd3b09fe51f91091a4f3f10395c351c30ea707f27d06d2aa90a2895cf0c5'],
-  ['ai-guidance', 'AI Value Guidance', 'b51e7cfecad6b9f4122452ae853549d84a01767110abd2ce4aef8633b3fa3597'],
+  ['ai-guidance', 'AI Value Guidance', 'fad48945282f4119dde7aa88e8aa2339399fabffd8eb59f46dbe9c8c6823649d'],
   ['wallets-network', 'Wallets and Network', 'f3dd1ba32045e946e87366272d6bb27720825789420f2f09c05621fccf6a8172'],
   ['fees', 'Fees and Economics', 'b424d31a180dd86b01b7de0f7c5d5e6937735369dd65318ac3bd045e428fe4e0'],
   ['trust-community', 'Trust and Community Signals', '9a4355ff62f507d10a9278aeb97cf70ff42f8fda05cc4d9fb14ab21287230093'],
@@ -340,4 +340,26 @@ test('rapid navigation reveals only the final target and unmount removes listene
   h.hash('#deposits'); h.hash('#unknown'); h.render(); h.flush(); assert.equal(h.scrolls.length, 1);
   h.hash('#fees'); h.cleanup.forEach(fn => fn?.());
   assert.equal(h.frames.size, 0); assert.equal(h.windowEvents.size, 0); assert.equal(h.documentEvents.size, 0);
+});
+
+test('the public guide and home explain the estimate required by the single artwork form', async () => {
+  const {sections} = await components();
+  const guidance = sections.find(item => item.id === 'ai-guidance').blocks.map(block => block.text).join(' ');
+  assert.match(guidance, /current estimate before you can publish/);
+  assert.match(guidance, /You choose the starting price/);
+  const home = fs.readFileSync('index.html', 'utf8');
+  assert.match(home, /review an estimate before publishing a single artwork and choose their own starting price/);
+  assert.doesNotMatch(home + guidance, /optional (?:Gemini|value|AI) guidance/i);
+});
+
+test('the upload picker describes the size and formats allowed by the current upload policy', async () => {
+  const {MAX_ARTWORK_UPLOAD_MB, ARTWORK_MIME_EXTENSIONS} = await import('../src/config/upload-policy.js');
+  const upload = fs.readFileSync('upload.html', 'utf8');
+  const limit = upload.match(/id="uploadFileLimit"[^>]*>([^<]*)/)[1];
+  const formats = upload.match(/id="uploadFileHelp"[^>]*>([^<]*)/)[1];
+  assert.ok(limit.includes(MAX_ARTWORK_UPLOAD_MB + ' MB'));
+  assert.deepEqual(new Set(formats.toLowerCase().split(/, | or /)), new Set(Object.values(ARTWORK_MIME_EXTENSIONS)));
+  assert.match(upload, /aria-describedby="uploadFileLimit uploadFileHelp fileName fileValidationError"/);
+  assert.match(upload, /id="fileValidationError" role="alert"/);
+  assert.match(upload, /href="\/collection-builder">Collection <span>Local draft<\/span>/);
 });

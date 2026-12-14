@@ -17,15 +17,15 @@
             }
         })();
     </script>
-    <title>ArtSoul — Discover Artworks & Auctions</title>
-    <meta name="description" content="Explore original digital artworks, discover independent creators, and follow live auctions on ArtSoul.">
+    <title>Art and auctions | ArtSoul</title>
+    <meta name="description" content="Discover original digital art, meet independent artists and follow their auctions.">
     <link rel="canonical" href="https://artsoulprotocol.com/">
     <meta name="base:app_id" content="6a58e3190938a98168b61b3a">
     <meta name="talentapp:project_verification" content="2373de82ddd457646b37b263a9b6e2a53c1d502b57e326056869cdd2548682af5547992bd329ca5ce48731d8d313f340bf0810ea1a5aa2b52891f19acfb3f5f2">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="ArtSoul">
-    <meta property="og:title" content="ArtSoul — Discover Artworks & Auctions">
-    <meta property="og:description" content="Explore original digital artworks, discover independent creators, and follow live auctions on ArtSoul.">
+    <meta property="og:title" content="Art and auctions | ArtSoul">
+    <meta property="og:description" content="Discover original digital art, meet independent artists and follow their auctions.">
     <meta property="og:image" content="https://artsoulprotocol.com/artsoul-social-preview-v2.png">
     <meta property="og:image:width" content="1730">
     <meta property="og:image:height" content="909">
@@ -33,17 +33,18 @@
     <meta property="og:image:alt" content="ArtSoul wordmark beside a cyan and violet glass sculpture on a dark background.">
     <meta property="og:url" content="https://artsoulprotocol.com/">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="ArtSoul — Discover Artworks & Auctions">
-    <meta name="twitter:description" content="Explore original digital artworks, discover independent creators, and follow live auctions on ArtSoul.">
+    <meta name="twitter:title" content="Art and auctions | ArtSoul">
+    <meta name="twitter:description" content="Discover original digital art, meet independent artists and follow their auctions.">
     <meta name="twitter:image" content="https://artsoulprotocol.com/artsoul-social-preview-v2.png">
     <meta name="twitter:image:alt" content="ArtSoul wordmark beside a cyan and violet glass sculpture on a dark background.">
     <link rel="icon" type="image/jpeg" href="/favicon.jpg?v=3">
     <link rel="shortcut icon" type="image/jpeg" href="/favicon.jpg?v=3">
     <link rel="apple-touch-icon" href="/ARTSOULlogo.png?v=3">
     <script src="/header-prepaint.js?v=12"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=optional" rel="stylesheet">
+    <link rel="preload" href="/fonts/inter-v21/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/src/styles/inter.css">
     <link rel="stylesheet" href="/design-system.css?v=1">
-    <link rel="stylesheet" href="/unified-styles.css?v=109">
+    <link rel="stylesheet" href="/unified-styles.css?v=115">
     <link rel="stylesheet" href="/button-effects.css?v=6">
     <link rel="stylesheet" href="/ai-ui-styles.css?v=1">
     <link rel="stylesheet" href="/simplified-ui.css?v=1">
@@ -342,7 +343,7 @@
         <div class="home-spotlight mb-12">
             <div class="home-spotlight-heading">
             <div>
-            <h2 class="text-2xl md:text-3xl font-bold mb-6">Find your next connection</h2>
+            <h2 class="text-2xl md:text-3xl font-bold mb-6">In the gallery</h2>
             <p class="home-section-intro">Art to discover, auctions to follow</p>
             </div>
             <a href="/gallery#all" class="home-section-link">View all <span aria-hidden="true">→</span></a>
@@ -358,8 +359,8 @@
 
         <section id="homepageMetrics" class="home-metrics-section" aria-labelledby="homepageMetricsTitle" aria-live="polite" data-metrics-state="loading">
             <div class="home-section-heading home-metrics-heading">
-                <p class="home-section-kicker">Live Base Sepolia proof</p>
-                <h2 id="homepageMetricsTitle">Protocol activity</h2>
+                <p class="home-section-kicker">Base Sepolia testnet</p>
+                <h2 id="homepageMetricsTitle">Market activity</h2>
                 <p id="homepageMetricsStatus" class="text-sm" hidden>Statistics temporarily unavailable.</p>
             </div>
             <dl class="home-metrics-grid">
@@ -372,7 +373,7 @@
 
         <section class="home-protocol-section home-how-section" aria-labelledby="howItWorksTitle">
             <div class="home-section-heading">
-                <p class="home-section-kicker">Collector demand comes before minting.</p>
+                <p class="home-section-kicker">How it works</p>
                 <h2 id="howItWorksTitle">Three steps from art to NFT</h2>
             </div>
             <ol class="home-how-strip">
@@ -384,21 +385,20 @@
 
         <section class="home-protocol-section" aria-labelledby="protocolHighlightsTitle">
             <div class="home-section-heading">
-                <p class="home-section-kicker">Built for honest discovery</p>
-                <h2 id="protocolHighlightsTitle">Protocol Highlights</h2>
+                <h2 id="protocolHighlightsTitle">Exploring the gallery</h2>
             </div>
             <div class="home-highlight-grid">
                 <article>
                     <h3>Collector-Led Curation</h3>
-                    <p>Collector conviction and discovery signals—not minting volume—determine what surfaces.</p>
+                    <p>Choose Watching to follow a work or Would Buy to show interest without placing a bid.</p>
                 </article>
                 <article>
                     <h3>Discovery Rank</h3>
-                    <p>Ranks public work using meaningful community, auction, and settlement signals.</p>
+                    <p>Discovery Rank reflects reactions, bids and completed sales, not minting volume.</p>
                 </article>
                 <article>
                     <h3>AI Value Guidance</h3>
-                    <p>Optional Gemini guidance never sets price, floor, ownership, or settlement.</p>
+                    <p>Artists review an estimate before publishing a single artwork and choose their own starting price.</p>
                 </article>
             </div>
         </section>
@@ -410,7 +410,7 @@
                     <!-- About -->
                     <div class="footer-column">
                         <h3>About ArtSoul</h3>
-                        <p>A discovery-first art platform where auctions, settlement, royalties, and trust signals help creators build durable collector demand.</p>
+                        <p>Discover an artist, follow an auction and trace a work from its first sale.</p>
                     </div>
                     <!-- Contact -->
                     <div class="footer-column">
@@ -423,7 +423,7 @@
                     <div class="footer-column">
                         <h3>Network</h3>
                         <p>Base Sepolia (active testnet)</p>
-                        <p>Base (production chain)</p>
+                        <p>Base mainnet is planned.</p>
                     </div>
                 </div>
                 <div class="text-center text-sm pt-4 border-t" style="border-color: currentColor; opacity: 0.5;">

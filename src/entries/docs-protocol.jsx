@@ -130,7 +130,7 @@ function ProtocolDocsApp() {
         <main className="protocol-docs-shell site-page-container">
             <div className="protocol-docs-intro">
                 <p className="protocol-eyebrow">ArtSoul</p>
-                <h1>Protocol Docs</h1>
+                <h1>How it works</h1>
                 <p>Learn how to publish, bid, collect and resell artwork. <a href="#support">Get help or contact ArtSoul</a>.</p>
             </div>
 

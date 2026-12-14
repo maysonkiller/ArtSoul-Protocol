@@ -709,12 +709,12 @@ const { useState, useEffect, useRef } = React;
                                     : missingIndexedMedia
                                     ? 'This artwork is on-chain, but its media is unavailable.'
                                     : auctionConfirmed
-                                    ? 'Registration and auction are confirmed. Public display will update shortly.'
-                                    : 'Submitted on-chain. Public display will update shortly.',
+                                    ? 'Registration and auction confirmed. Waiting for the catalog to update.'
+                                    : 'Submitted. Waiting for the catalog to update.',
                                 creator_id: artwork.creator_id || owner,
                                 creator: artwork.creator || walletAddress,
                                 title: artwork.title || 'Pending Artwork',
-                                description: artwork.description || 'Submitted on-chain. Public display will update shortly.',
+                                description: artwork.description || 'Submitted. Waiting for the catalog to update.',
                                 creator_value: artwork.creator_value || '0',
                                 file_url: mediaUrl,
                                 file_type: artwork.file_type || artwork.media_type || 'image'
@@ -1549,7 +1549,7 @@ const { useState, useEffect, useRef } = React;
                     console.log('Listing NFT for resale:', tokenId);
                     await window.ArtSoulContracts.listResale(tokenId, price.toString());
 
-                    alert('NFT listed for resale. Public state will update shortly.');
+                    alert('NFT listed for resale. The marketplace may take time to show it.');
                     loadMyArtworks(null, { fresh: true }); // Reload artworks
                 } catch (error) {
                     console.error('Resale listing failed:', error);
@@ -1619,7 +1619,7 @@ const { useState, useEffect, useRef } = React;
                         <main className="site-page-container py-12">
                             <section className="profile-connect-state max-w-xl mx-auto p-8 text-center">
                                 <h1 className="text-2xl font-semibold mb-3">Connect your wallet to view your profile</h1>
-                                <p className="text-sm opacity-70 mb-6">Your creator, auction, sales, and collected artwork sections will appear after connection.</p>
+                                <p className="text-sm opacity-70 mb-6">View your creations, auctions, sales and collected NFTs.</p>
                                 <button type="button" onClick={handleProfileConnect} className="btn-main">Connect Wallet</button>
                             </section>
                         </main>

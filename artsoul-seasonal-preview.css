@@ -58,12 +58,13 @@ body[data-as-season="newyear"] #as-countdown-ribbon{display:flex}
 #as-countdown-ribbon::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 16%,rgba(246,201,121,.11) 45%,transparent 63%)}
 .as-ribbon-title{font-size:10px;letter-spacing:.16em;line-height:1.3;text-transform:uppercase;font-weight:750;color:#e8cb9a;white-space:nowrap}
 .as-ribbon-title span{display:block;color:#aaabbf;font-size:9px;letter-spacing:.09em;margin-top:3px}
-.as-clock{font-variant-numeric:tabular-nums;font-feature-settings:"tnum";white-space:nowrap;display:flex;align-items:baseline;gap:7px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:clamp(15px,1.75vw,21px);letter-spacing:.025em;font-weight:650}
+.as-clock{font-variant-numeric:tabular-nums;font-feature-settings:"tnum";white-space:nowrap;display:flex;align-items:baseline;gap:7px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:clamp(15px,1.75vw,21px);line-height:1.35;letter-spacing:.025em;font-weight:650}
 .as-clock strong{color:#fff;font:inherit;text-shadow:0 0 16px rgba(240,202,126,.32)}
 .as-clock span{font-size:9px;color:#d6b98c;font-weight:700;letter-spacing:.08em}
 .as-ribbon-small{font-size:10px;color:#cabdd4;white-space:nowrap}
 .as-preview-badge{position:absolute;right:12px;top:8px;font:700 9px ui-monospace,monospace;letter-spacing:.08em;color:#c89ab2;opacity:.8;pointer-events:none}
 /* Seasonal scene. A centered luminous tree sits between hero and live artworks, never covering the showcase. */
+@media(min-width:621px){#homeSection #as-solstice-scene{box-sizing:border-box;width:100%}}
 #as-solstice-scene{display:none;position:relative;isolation:isolate;min-height:250px;max-width:1130px;margin:6px auto 32px;overflow:hidden;border-radius:26px;background:radial-gradient(ellipse 43% 95% at 50% 65%,rgba(167,55,102,.14),transparent 76%),linear-gradient(105deg,rgba(29,21,38,.74),rgba(11,16,32,.75));border:1px solid rgba(231,173,118,.20);box-shadow:inset 0 1px 0 rgba(255,231,184,.1),0 22px 80px rgba(6,3,13,.26)}
 body[data-as-season="newyear"] #as-solstice-scene{display:grid;grid-template-columns:1fr 255px 1fr;align-items:center;padding:16px clamp(17px,4vw,42px);gap:15px}
 #as-solstice-scene::before{content:"";position:absolute;inset:8px;border:1px solid rgba(229,179,117,.10);border-radius:19px;pointer-events:none}
@@ -437,9 +438,11 @@ body[data-as-season="newyear"] .as-holiday-detail{display:block!important;opacit
 body[data-as-season="winter"] .as-holiday-detail,body[data-as-season="original"] .as-holiday-detail{display:none!important;opacity:0!important;transition:none!important}
 /* Raise the REAL header contents so the folded red felt cone is visible,
    rather than clipped off the top of the first device row. */
-body[data-as-season="newyear"] .site-header .site-header-shell{padding-top:32px!important}
+@media (min-width:1001px) and (hover:hover) and (pointer:fine) {
+  body[data-as-season="newyear"] .site-header .site-header-shell{padding-top:32px!important}
+}
 .as-santa-hat{left:calc(50% - 14px)!important;top:-41px!important}
-@media(max-width:640px){body[data-as-season="newyear"] .site-header .site-header-shell{padding-top:29px!important}.as-santa-hat{top:-36px!important}}
+@media(max-width:640px){.as-santa-hat{top:-36px!important}}
 /* Keep the pompon inside narrow 320px viewports without clipping the hat. */
 @media(max-width:355px){.as-santa-hat{left:calc(50% - 19px)!important}}
 #as-header-ornament .as-bulb{margin-left:-4px}
@@ -480,74 +483,52 @@ body[data-as-season="newyear"] :is(.gallery-page-main,.artwork-page-shell,.uploa
 @media(prefers-reduced-motion:reduce){.as-drift-0>.as-holiday-detail,.as-drift-1>.as-holiday-detail,.as-drift-2>.as-holiday-detail,.as-drift-3>.as-holiday-detail{transform:none!important}}
 @media(forced-colors:active){.as-seasonal-ink{filter:none!important;text-shadow:none!important}}
 
-/* ArtSoul Solstice v6 — wallet-state-stable seasonal account ornaments.
-   Decorations live on the header's stable avatar plaque, not the wallet button's
-   mutable children; every visual layer is pointer-transparent. */
-.site-header .avatar-plaque.as-seasonal-ornament-host{
-  position:relative;overflow:visible!important;
-}
-.site-header .as-seasonal-ornament-host > .as-santa-hat{
-  display:none!important;position:absolute!important;pointer-events:none!important;
-  left:calc(var(--as-account-ornament-x,100%) - 20px)!important;
-  top:calc(var(--as-account-ornament-y,0px) - 43px)!important;
-  width:73px!important;height:61px!important;
-  transform:translateX(-50%) rotate(-10deg)!important;
-  z-index:36!important;overflow:visible!important;
-  filter:drop-shadow(2px 4px 2px rgba(0,0,0,.66)) drop-shadow(0 0 6px rgba(203,38,52,.25))!important;
-}
-body[data-as-season="newyear"] .site-header .as-seasonal-ornament-host > .as-santa-hat{display:block!important}
-.site-header .as-seasonal-ornament-host > .as-winter-crest{
-  position:absolute!important;display:none!important;pointer-events:none!important;
-  left:var(--as-account-ornament-x,100%)!important;
-  top:calc(var(--as-account-ornament-y,0px) - 16px)!important;
-  transform:translateX(-50%)!important;
-  width:56px;height:38px;z-index:35!important;
-  filter:drop-shadow(0 2px 2px rgba(7,31,58,.42)) drop-shadow(0 0 6px rgba(128,206,246,.4));
-}
-.site-header .as-winter-crest svg{display:block;width:100%;height:100%;overflow:visible}
-body[data-as-season="winter"] .site-header .as-seasonal-ornament-host > .as-winter-crest{display:block!important}
-/* When the connected account re-renders, the frosted button remains clickable.
-   Original removes ALL ornaments; New Year and Winter are mutually exclusive. */
-body[data-as-season="original"] .site-header .as-seasonal-ornament-host > :is(.as-santa-hat,.as-winter-crest){display:none!important}
-@media(max-width:640px){
- .site-header .as-seasonal-ornament-host > .as-santa-hat{
-  top:calc(var(--as-account-ornament-y,0px) - 37px)!important;
-  width:63px!important;height:53px!important;
- }
- .site-header .as-seasonal-ornament-host > .as-winter-crest{
-  top:calc(var(--as-account-ornament-y,0px) - 13px)!important;
-  width:49px;height:35px;
- }
-}
-@media(prefers-reduced-motion:reduce){.site-header .as-santa-hat,.site-header .as-winter-crest{animation:none!important;transition:none!important}}
-@media(forced-colors:active){.site-header .as-seasonal-ornament-host > :is(.as-santa-hat,.as-winter-crest){display:none!important}}
-
-/* ArtSoul Solstice v8 — Living Reality. Real geometry, not stretched decals.
-   All seasonal particles and decorations are inert; Original has no material DOM. */
-body:is([data-as-season="winter"],[data-as-season="newyear"]) .as-living-position,
-body:is([data-as-season="winter"],[data-as-season="newyear"]) .as-living-account-position,
-body:is([data-as-season="winter"],[data-as-season="newyear"]) .as-living-header-position{position:relative}
-body[data-as-season="winter"] .as-living-ink{
+body:is([data-as-season="winter"],[data-as-season="newyear"]) .as-living-position{position:relative}
+body[data-as-season="winter"] :is(.as-living-ink,.site-header .logo-link,.site-primary-nav a,.site-header .mobile-nav a){
   text-shadow:0 -.55px .45px rgba(242,254,255,.82),0 1px 1px rgba(1,25,43,.56),0 0 5px rgba(124,212,246,.25)!important;
 }
 /* Keep existing text colors, active states and filled navigation backgrounds.
    Subpixel top highlight follows the actual rendered glyph silhouette. */
-body[data-as-season="newyear"] .as-living-ink:not(.logo-link){text-shadow:0 -.35px .4px rgba(255,227,168,.60),0 0 5px rgba(221,145,79,.20)!important}
+body[data-as-season="newyear"] :is(.as-living-ink,.site-primary-nav a,.site-header .mobile-nav a):not(.logo-link){text-shadow:0 -.35px .4px rgba(255,227,168,.60),0 0 5px rgba(221,145,79,.20)!important}
 .as-living-bank{position:absolute!important;inset:auto!important;left:var(--as-bank-x,0px)!important;top:var(--as-bank-y,-18px)!important;display:block;line-height:0;width:0;height:0;overflow:visible!important;pointer-events:none!important;user-select:none!important;z-index:5;filter:drop-shadow(0 1px .7px rgba(5,20,35,.20))}
 .as-living-bank>svg{display:block;overflow:visible;max-width:none!important;max-height:none!important;pointer-events:none!important}
 body[data-as-season="newyear"] .as-living-bank{filter:drop-shadow(0 1px .6px rgba(38,14,23,.24))}
 body[data-as-season="original"] [data-as-living-decor]{display:none!important}
-/* The account plaque is the stable anchor; no decoration is inserted into the
-   wallet's mutable interactive button contents. Hat/ice share one mounting point. */
-body:is([data-as-season="winter"],[data-as-season="newyear"]) .site-header .as-living-account-host{overflow:visible!important}
-body[data-as-season="newyear"] .site-header .as-living-account-host>.as-santa-hat.as-living-account,
-body[data-as-season="winter"] .site-header .as-living-account-host>.as-winter-crest.as-living-account{
- display:block!important;position:absolute!important;pointer-events:none!important;user-select:none!important;
- left:var(--as-wear-x)!important;top:var(--as-wear-y)!important;width:var(--as-wear-w)!important;height:var(--as-wear-h)!important;
- transform:translateX(-50%)!important;overflow:visible!important;z-index:35!important;
- filter:drop-shadow(0 1px 1px rgba(3,15,30,.66)) drop-shadow(0 2px 2px rgba(3,15,30,.25))!important;
+/* The same 28px portrait sits in a 44px wallet control on every page.
+   The chevron raises the portrait by 5.5px on the desktop grid. Use the
+   existing embedded art so the mark is present before wallet restoration. */
+@media (forced-colors: none) {
+  body:is([data-as-season="newyear"],[data-as-season="winter"]) .site-header #navButtons .avatar-button {
+    position: relative;
+    --as-portrait-top: 2.5px;
+  }
+  @media (max-width: 768px) {
+    body:is([data-as-season="newyear"],[data-as-season="winter"]) .site-header #navButtons .avatar-button {
+      --as-portrait-top: 8px;
+    }
+  }
+  body:is([data-as-season="newyear"],[data-as-season="winter"]) .site-header #navButtons .avatar-button::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    width: 32px;
+    transform: translateX(-50%);
+    pointer-events: none;
+    background: center / contain no-repeat;
+    filter: drop-shadow(0 1px 1px rgba(3,15,30,.66)) drop-shadow(0 2px 2px rgba(3,15,30,.25));
+    z-index: 1;
+  }
+  body[data-as-season="newyear"] .site-header #navButtons .avatar-button::before {
+    top: calc(var(--as-portrait-top) - 21px);
+    height: 27.5px;
+    background-image: url('data:image/svg+xml,%3Csvg viewBox="0 0 100 86" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"%3E%3Cdefs%3E%3ClinearGradient id="as-hat-felt" x1="0" y1="0" x2=".9" y2="1"%3E%3Cstop stop-color="%23f56a66"/%3E%3Cstop offset=".32" stop-color="%23b91c31"/%3E%3Cstop offset=".7" stop-color="%23921126"/%3E%3Cstop offset="1" stop-color="%23560b23"/%3E%3C/linearGradient%3E%3ClinearGradient id="as-hat-fur" x1="0" y1="0" x2=".15" y2="1"%3E%3Cstop stop-color="%23fffef9"/%3E%3Cstop offset=".48" stop-color="%23f1f1ed"/%3E%3Cstop offset="1" stop-color="%23b6c8d4"/%3E%3C/linearGradient%3E%3CradialGradient id="as-hat-pom" cx=".25" cy=".2" r=".8"%3E%3Cstop stop-color="%23fff"/%3E%3Cstop offset=".55" stop-color="%23f7f4ed"/%3E%3Cstop offset="1" stop-color="%23bccbd4"/%3E%3C/radialGradient%3E%3C/defs%3E%3Cpath d="M19 72 C24 53 35 26 48 14 C59 5 73 4 80 15 C87 25 79 40 88 49 L80 60 C65 52 57 40 57 30 C42 44 39 58 37 67 Z" fill="url(%23as-hat-felt)" stroke="%23761327" stroke-width=".8"/%3E%3Cpath d="M57 30 C60 18 68 13 76 16 C83 27 75 42 86 49 L80 55 C68 49 58 38 57 30" fill="%236b0c22" opacity=".74"/%3E%3Cpath d="M27 65 C34 43 44 23 57 16" fill="none" stroke="%23ffb3a0" stroke-width="2.8" opacity=".44" stroke-linecap="round"/%3E%3Cpath d="M20 70 Q35 58 50 59 Q65 58 78 69 Q84 73 82 80 Q81 84 76 84 Q65 74 50 73 Q36 73 23 84 Q16 86 15 78 Q14 74 20 70Z" fill="url(%23as-hat-fur)" stroke="%23b4c1c7" stroke-width=".7"/%3E%3Cpath d="M19 72 Q33 63 49 62 Q66 62 78 72" fill="none" stroke="%23fff" stroke-width="2.2" stroke-linecap="round"/%3E%3Cpath d="M22 82 Q35 72 50 72 Q65 72 77 82" fill="none" stroke="%238ca5b1" stroke-width="1.2" opacity=".7"/%3E%3Cpath d="M82 45 Q87 40 91 44 Q97 45 96 51 Q100 56 94 60 Q94 66 87 64 Q82 67 78 62 Q71 60 75 53 Q74 48 82 45Z" fill="url(%23as-hat-pom)" stroke="%23bcc7cf" stroke-width=".65"/%3E%3Cpath d="M79 50 Q85 44 91 47" fill="none" stroke="%23fff" stroke-width="2" stroke-linecap="round"/%3E%3Cg fill="%23fff" opacity=".6"%3E%3Ccircle cx="29" cy="73" r=".8"/%3E%3Ccircle cx="38" cy="68" r=".7"/%3E%3Ccircle cx="54" cy="67" r=".75"/%3E%3Ccircle cx="66" cy="72" r=".7"/%3E%3Ccircle cx="87" cy="54" r=".8"/%3E%3C/g%3E%3C/svg%3E');
+  }
+  body[data-as-season="winter"] .site-header #navButtons .avatar-button::before {
+    top: calc(var(--as-portrait-top) - 4px);
+    height: 16px;
+    background-image: url('data:image/svg+xml,%3Csvg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"%3E%3Cdefs%3E%3ClinearGradient id="as-hat-ice" x1="0" y1="0" x2="0" y2="1"%3E%3Cstop stop-color="%23fff"/%3E%3Cstop offset=".42" stop-color="%23d6f4ff"/%3E%3Cstop offset=".77" stop-color="%238cc9e4"/%3E%3Cstop offset="1" stop-color="%23327aa7" stop-opacity=".4"/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d="M16 30 Q23 21 30 17 Q35 10 43 12 Q48 7 55 10 Q63 9 70 15 Q79 19 84 30 L81 32 Q72 22 64 19 Q54 17 50 17 Q41 17 31 22 Q23 26 18 32Z" fill="url(%23as-hat-ice)" stroke="%23d7f4ff" stroke-width=".7"/%3E%3Cpath d="M24 25 L24 35 Q25 39 27 36 L30 22 M69 21 L72 39 Q73 43 75 38 L76 26 M80 29 L83 40 L84 31" fill="url(%23as-hat-ice)" stroke="%23a6d9ee" stroke-width=".6"/%3E%3Cpath d="M27 20 Q39 12 48 12 M54 12 Q66 13 74 20 M72 25 L73 35" stroke="%23fff" stroke-width="1.1" stroke-linecap="round" opacity=".84" fill="none"/%3E%3C/svg%3E');
+  }
 }
-.as-living-account>svg{display:block;width:100%;height:100%;overflow:visible;pointer-events:none}
 /* Two radically distinct physical atmospheres. Fog lives below the interactive
    page, while sparse falling flakes provide the foreground depth. */
 body[data-as-season="winter"] #as-scroll-mist{z-index:4!important;opacity:.87!important;mix-blend-mode:screen;background-image:radial-gradient(ellipse 62% 26% at 5% 26%,rgba(170,215,239,.24),transparent 78%),radial-gradient(ellipse 65% 30% at 98% 70%,rgba(121,190,220,.20),transparent 85%)!important}
@@ -567,7 +548,7 @@ body[data-as-season="newyear"] #as-header-ornament{height:20px!important;bottom:
 body[data-as-season="newyear"] #as-header-ornament::before{inset:0 0 8px;background:repeating-linear-gradient(115deg,transparent 0 5px,#3d7257aa 5px 7px,transparent 7px 12px),linear-gradient(180deg,#234b37,#18392d88);opacity:.92}
 body[data-as-season="newyear"] #as-header-ornament .as-wire{top:0;height:7px;border-bottom-color:#a88b57!important}
 body[data-as-season="newyear"] #as-header-ornament .as-bulb{top:7px;width:5px;height:7px;box-shadow:0 0 5px 1px var(--bulb),0 0 11px var(--bulb);animation-duration:6.4s}
-@media(max-width:640px){body[data-as-season="newyear"] .site-header .site-header-shell{padding-top:38px!important}body[data-as-season="winter"] .site-header .site-header-shell{padding-top:8px!important}body[data-as-season="winter"] #as-scroll-mist::before{height:180px!important;filter:blur(20px)!important}body[data-as-season="winter"] #as-scroll-mist::after{height:155px!important;filter:blur(21px)!important}body[data-as-season="newyear"] #as-header-ornament .as-bulb:nth-child(2n){display:none}}
+@media(max-width:640px){body[data-as-season="winter"] #as-scroll-mist::before{height:180px!important;filter:blur(20px)!important}body[data-as-season="winter"] #as-scroll-mist::after{height:155px!important;filter:blur(21px)!important}body[data-as-season="newyear"] #as-header-ornament .as-bulb:nth-child(2n){display:none}}
 /* Do not let legacy animation rules override accessibility preferences. */
 @media(prefers-reduced-motion:reduce){
  body:is([data-as-season="winter"],[data-as-season="newyear"]) #as-scroll-mist::before,
@@ -597,17 +578,18 @@ body[data-as-season="newyear"] .site-header .site-wordmark span{color:#ead4ae!im
   transform:none!important;box-shadow:none!important;pointer-events:none!important;
 }
 @media(forced-colors:none){
-/* Only the four header instruments receive a new idle face. Preserve base
-   theme contrast and the real open/focus/listening states (especially mic). */
-body[data-as-season="winter"]:is(.classic,.future) .site-header .site-header-actions .as-living-round-control:where(.site-search-button,.artsoul-voice-button,.notification-toggle,.site-theme-toggle):not(:where(:focus-visible,:active,[aria-expanded="true"],.is-listening,#header-notifications:has(#notification-preview-panel:popover-open) *,body:has(#artsoul-search-dialog[open]) .site-search-button)){
-  background:radial-gradient(ellipse at 32% 12%,#274354 0%,#142735 37%,#0b1825 68%,#080e18 100%)!important;
-  box-shadow:inset 0 1px 3px #d3edff33,inset 0 -2px 5px #02070caa,0 2px 5px #010b1380!important;
-  color:var(--seasonal-control-ink)!important;
-}
-body[data-as-season="newyear"]:is(.classic,.future) .site-header .site-header-actions .as-living-round-control:where(.site-search-button,.artsoul-voice-button,.notification-toggle,.site-theme-toggle):not(:where(:focus-visible,:active,[aria-expanded="true"],.is-listening,#header-notifications:has(#notification-preview-panel:popover-open) *,body:has(#artsoul-search-dialog[open]) .site-search-button)){
-  background:radial-gradient(ellipse at 30% 13%,#63373b 0%,#3a2029 35%,#21131c 66%,#120e15 100%)!important;
-  box-shadow:inset 0 1px 3px #ffe0a14d,inset 0 -2px 5px #0d040a99,0 2px 6px #12070c8c!important;
-  color:var(--seasonal-control-ink)!important;
+/* Paint the toolbar directly. Its four controls have a fixed footprint,
+   including when the notifications shell is replaced by the live inbox. */
+body:is(.classic,.future):is([data-as-season="winter"],[data-as-season="newyear"])
+.site-header .site-header-actions :is(.site-search-button,.artsoul-voice-button,.notification-inbox > .notification-toggle,.site-theme-toggle):not(:where(
+  :focus-visible, :active, [aria-expanded="true"], .is-listening,
+  #header-notifications:has(#notification-preview-panel:popover-open) *,
+  body:has(#artsoul-search-dialog[open]) .site-search-button
+)) {
+  background: var(--seasonal-control-face) padding-box, var(--seasonal-control-rim) border-box !important;
+  border: 2px solid transparent !important;
+  box-shadow: var(--seasonal-control-depth) !important;
+  color: var(--seasonal-control-ink) !important;
 }
 body:is(.classic,.future):is([data-as-season="winter"],[data-as-season="newyear"]) .site-theme-toggle-glyph {
   border-color:var(--seasonal-control-ink);

@@ -18,8 +18,23 @@
     --accent-future-2: #ff00bf;
 }
 
-body:is(.classic, .future)[data-as-season="winter"] { --seasonal-control-ink: #d6f2ff; }
-body:is(.classic, .future)[data-as-season="newyear"] { --seasonal-control-ink: #f5ddb5; }
+body:is(.classic, .future)[data-as-season="winter"] {
+    --seasonal-control-ink: #d6f2ff;
+    --seasonal-control-face: radial-gradient(ellipse at 32% 12%, #274354, #142735 37%, #0b1825 68%, #080e18);
+    --seasonal-control-rim: linear-gradient(145deg, #f6fdff, #d7edf6 30%, #8ebbd2 72%, #4c7c9c);
+    --seasonal-control-depth: inset 0 1px 3px #d3edff33, inset 0 -2px 5px #02070caa, 0 2px 5px #010b1380;
+}
+body:is(.classic, .future)[data-as-season="newyear"] {
+    --seasonal-control-ink: #f5ddb5;
+    --seasonal-control-face: radial-gradient(ellipse at 30% 13%, #63373b, #3a2029 35%, #21131c 66%, #120e15);
+    --seasonal-control-rim: linear-gradient(145deg, #fff0ba, #c79452 17%, #6d412d 36%, #a66b3f 59%, #e8b46e 80%, #805034);
+    --seasonal-control-depth: inset 0 1px 3px #ffe0a14d, inset 0 -2px 5px #0d040a99, 0 2px 6px #12070c8c;
+    --seasonal-bulb-1: #ffd9a9;
+    --seasonal-bulb-2: #cce9dd;
+    --seasonal-bulb-3: #efd5a9;
+    --seasonal-bulb-4: #f0b6b7;
+    --seasonal-bulb-5: #c5d9ff;
+}
 
 /* Artwork detail page composition */
 .artsoul-skeleton,

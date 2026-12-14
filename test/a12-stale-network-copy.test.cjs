@@ -8,7 +8,7 @@ test('public and preview footers identify only the active testnet and canonical 
   for (const path of ['index.html', 'visual-lab.html']) {
     const source = read(path);
     assert.match(source, /Base Sepolia \(active testnet\)/, path);
-    assert.match(source, /Base \(production chain\)/, path);
+    assert.match(source, /Base mainnet is planned\./, path);
     assert.doesNotMatch(source, /Ethereum Sepolia \(testnet\)/, path);
     assert.doesNotMatch(source, /Future production networks/i, path);
   }

@@ -88,6 +88,16 @@ test('built shared headers carry the exact canonical guest bitmap before JavaScr
     assert.match(tag, /loading="eager"/, page);
     assert.match(tag, /decoding="sync"/, page);
     assert.deepEqual(Buffer.from(source.split(',')[1], 'base64'), neutral, 'preserve the existing artwork exactly');
-    assert.equal((html.match(/data-avatar-image/g) || []).length, 1, page);
+    assert.equal((html.match(/<img\b[^>]*\bdata-avatar-image\b/g) || []).length, 1, page);
+    assert.ok(html.indexOf('<script data-header-prepaint>') > 0, page);
+    assert.ok(html.indexOf('<script data-header-prepaint>') < html.indexOf(tag), page);
+    assert.doesNotMatch(html, /<script[^>]+src="\/header-prepaint\.js/, page);
   }
 });
+
+test('the seasonal home artwork reserves its canvas before the deferred script and gallery',
+  { skip: !fs.existsSync('dist/index.html') }, () => {
+    const html = fs.readFileSync('dist/index.html', 'utf8');
+    assert.equal(html.split('id="as-solstice-scene"').length, 2);
+    assert.match(html, /id="as-solstice-scene"[\s\S]*id="as-tree-canvas"[\s\S]*class="home-spotlight [\s\S]*artsoul-seasonal-preview\.js/);
+  });

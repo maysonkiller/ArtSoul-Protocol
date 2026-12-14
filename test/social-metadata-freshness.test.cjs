@@ -2,12 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const pages = {
-  'index.html': ['ArtSoul — Discover Artworks & Auctions', 'Explore original digital artworks, discover independent creators, and follow live auctions on ArtSoul.'],
-  'gallery.html': ['ArtSoul Gallery — Explore Artworks', 'Browse original artworks, live auctions, and independent creators in the ArtSoul gallery.'],
-  'artwork.html': ['ArtSoul — Artwork & Auction Details', 'Explore the creator, auction status, provenance, and collecting history behind an artwork on ArtSoul.'],
-  'profile.html': ['ArtSoul — Artist & Collector Profiles', 'Explore an artist or collector profile, their artworks, auctions, and collected pieces on ArtSoul.'],
-  'upload.html': ['ArtSoul — Publish Artwork', 'Publish original artwork for discovery and prepare an auction on ArtSoul.'],
-  'docs-protocol.html': ['ArtSoul — How Art Auctions Work', 'Learn how artwork discovery, bidding, settlement and NFT minting work on ArtSoul.']
+  'index.html': ['Art and auctions | ArtSoul', 'Discover original digital art, meet independent artists and follow their auctions.'],
+  'gallery.html': ['Explore artworks | ArtSoul', 'Browse artworks by artist, auction status and availability. Open a work to see its history.'],
+  'artwork.html': ['Artwork and auction | ArtSoul', 'See the artist, auction status and ownership history of this work. Check which actions are available now.'],
+  'profile.html': ['Artist and collector profile | ArtSoul', 'Browse public artworks and collected NFTs. Connect your wallet to manage your own profile.'],
+  'upload.html': ['Publish artwork | ArtSoul', 'Upload a work and prepare its auction. The NFT is issued after a successful auction settlement.'],
+  'docs-protocol.html': ['How it works | ArtSoul', 'Learn how to publish art, prepare a collection draft, bid, settle an auction and resell an NFT.']
 };
 function tag(html, kind, name) {
     const match = [...html.matchAll(/<meta\b[^>]*>/g)].map(m => m[0]).find(x => x.includes(`${kind}="${name}"`));
@@ -17,6 +17,8 @@ function tag(html, kind, name) {
 test('the server-rendered OG and X metadata matches the current product on all six public pages', () => {
     for (const [page, [title, desc]] of Object.entries(pages)) {
         const html = fs.readFileSync(page, 'utf8');
+        assert.deepEqual([...html.matchAll(/<title>(.*?)<\/title>/g)].map(match => match[1]), [title], page);
+        assert.equal(tag(html, 'name', 'description'), desc, page);
         assert.equal(tag(html, 'property', 'og:title'), title, page);
         assert.equal(tag(html, 'property', 'og:description'), desc, page);
         assert.equal(tag(html, 'name', 'twitter:title'), title, page);

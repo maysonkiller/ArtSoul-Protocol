@@ -599,8 +599,8 @@ let morphActive = false;
                             lifecycle_message: missingIndexedMedia
                                 ? 'This artwork is on-chain, but its media is unavailable.'
                                 : auctionConfirmed
-                                ? 'Registration and auction are confirmed. Public display will update shortly.'
-                                : 'Submitted on-chain. Public display will update shortly.',
+                                ? 'Registration and auction confirmed. Waiting for the catalog to update.'
+                                : 'Submitted. Waiting for the catalog to update.',
                             discovery_lifecycle: {
                                 key: canonicalV41Id ? 'indexed_missing_metadata' : 'pending_indexer',
                                 label: missingIndexedMedia ? 'Metadata unavailable' : 'Finalizing...',
@@ -637,7 +637,7 @@ let morphActive = false;
 
             const detail = document.createElement('div');
             detail.className = 'text-sm opacity-30 mt-2';
-            detail.textContent = 'Media-backed protocol artworks will appear here after creators publish them.';
+            detail.textContent = 'The gallery will show each work once its registration and media are available.';
 
             container.appendChild(title);
             container.appendChild(detail);

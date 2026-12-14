@@ -39,8 +39,8 @@ const sections = [
         id: "ai-guidance",
         title: "AI Value Guidance",
         blocks: [
-            {"type":"paragraph","text":"ArtSoul uses server-side AI analysis to provide optional value guidance from artwork metadata and available market signals."},
-            {"type":"paragraph","text":"AI guidance never sets price, floor, ownership, royalties, settlement status, or mint rights. The creator and collectors make their own decisions."}
+            {"type":"paragraph","text":"The single artwork form needs a current estimate before you can publish. You choose the starting price. If you change the details, the form may ask for a new estimate."},
+            {"type":"paragraph","text":"The estimate has no effect on bids, settlement, ownership or royalties."}
         ]
     },
     {
