@@ -95,6 +95,12 @@ test('built shared headers carry the exact canonical guest bitmap before JavaScr
   }
 });
 
+test('seasonal decoration removal only observes active surface records', () => {
+    const source = fs.readFileSync('artsoul-seasonal-preview.js', 'utf8');
+    assert.doesNotMatch(source, /accountHost|syncAccount|data-as-living-account/);
+    assert.match(source, /surfaceRecords\.get\(t\)\?\.node===n/);
+});
+
 test('the seasonal home artwork reserves its canvas before the deferred script and gallery',
   { skip: !fs.existsSync('dist/index.html') }, () => {
     const html = fs.readFileSync('dist/index.html', 'utf8');

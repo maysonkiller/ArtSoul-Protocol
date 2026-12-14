@@ -432,7 +432,7 @@
     if(records.some(record=>{
       const t=record.target;if(t.nodeType===1&&t.closest?.(own))return false;
       if(record.type==='attributes')return !t.closest?.('#as-scene-panel,#as-countdown-ribbon,#as-solstice-scene')&&(record.attributeName!=='class'||String(record.oldValue||'').replace(/\bas-living-[\w-]+/g,'').trim()!==String(t.className||'').replace(/\bas-living-[\w-]+/g,'').trim());
-      return [...record.addedNodes,...record.removedNodes].some(n=>n.nodeType===1&&!n.matches?.(own))||[...record.removedNodes].some(n=>n.nodeType===1&&n.matches?.('[data-as-living-decor]')&&(surfaceRecords.get(t)?.node===n||t===accountHost&&n.hasAttribute('data-as-living-account')));
+      return [...record.addedNodes,...record.removedNodes].some(n=>n.nodeType===1&&!n.matches?.(own))||[...record.removedNodes].some(n=>n.nodeType===1&&n.matches?.('[data-as-living-decor]')&&surfaceRecords.get(t)?.node===n);
     }))scheduleDecoration();
   });
   domObserver.observe(BODY,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden','aria-hidden','aria-disabled'],attributeOldValue:true});
