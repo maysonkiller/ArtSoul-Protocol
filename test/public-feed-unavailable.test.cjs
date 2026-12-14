@@ -189,27 +189,35 @@ test('gallery ignores an older failed request after a newer successful response'
   assert.doesNotMatch(h.text(), /temporarily unavailable/);
 });
 
-test('gallery counts available previews and retries failed media without reloading artwork data', async () => {
+test('gallery keeps each work and its link when previews fail and retries without reloading artwork data', async () => {
   const rows = [row('first'), row('second')];
   let reads = 0;
   const h = await galleryHarness(() => { reads++; return rows; });
   await tick(); h.update();
   const cards = () => h.nodes().filter(node => node.props?.onMediaUnavailable);
+  const links = () => cards().map(node => node.props.href);
+  const original = links();
+  const failures = () => cards().filter(node => node.props.previewUnavailable).length;
   const markFailed = node => { node.props.onMediaUnavailable(node.props.artwork); h.update(); };
   markFailed(cards()[0]);
-  assert.match(h.text(), /Showing 1 artwork in/);
-  assert.equal(cards().length, 1);
-  markFailed(cards()[0]);
+  assert.match(h.text(), /Showing 2 artworks in/);
+  assert.equal(failures(), 1);
+  assert.deepEqual(links(), original);
+  markFailed(cards()[1]);
   assert.match(h.text(), /2 artwork previews could not load/);
-  assert.match(h.text(), /Showing 0 artworks/);
+  assert.match(h.text(), /Showing 2 artworks/);
+  assert.equal(failures(), 2);
+  assert.deepEqual(links(), original);
   assert.doesNotMatch(h.text(), /Awaiting live testnet artworks|Publish Artwork/);
   rows[0].file_url = '/replacement.png';
   h.listeners['artsoul:resale-confirmed']();
   await tick(); h.update();
-  assert.equal(cards().length, 1, 'a replacement URL is attempted immediately');
+  assert.equal(failures(), 1, 'a replacement URL is attempted immediately');
   h.nodes().find(node => node.type === 'button' && text(node) === 'Retry previews').props.onClick();
   h.update();
   assert.equal(cards().length, 2);
+  assert.equal(failures(), 0);
+  assert.deepEqual(links(), original);
   assert.doesNotMatch(h.text(), /could not load/);
   assert.equal(reads, 2, 'preview retry does not fetch the projection again');
 });

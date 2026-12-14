@@ -76,17 +76,16 @@ const { useState, useEffect, useMemo, useRef } = React;
                 () => applyPublicGalleryFilters(artworkCorpus, activeFilters),
                 [artworkCorpus, activeFilters, auctionClock]
             );
-            const filteredArtworks = matchedArtworks.filter(artwork =>
-                !failedMedia.has(artwork.id) || failedMedia.get(artwork.id) !== previewUrl(artwork)
-            );
-            const failedPreviewCount = matchedArtworks.length - filteredArtworks.length;
+            const filteredArtworks = matchedArtworks.filter(artwork => !window.ArtSoulArtworkCard?.isHidden?.(artwork));
+            const previewFailed = artwork => failedMedia.has(artwork.id) && failedMedia.get(artwork.id) === previewUrl(artwork);
+            const failedPreviewCount = filteredArtworks.filter(previewFailed).length;
             const artworkNoun = filteredArtworks.length === 1 ? 'artwork' : 'artworks';
 
             function previewUrl(artwork) {
                 return window.ArtSoulArtworkCard?.mediaUrl?.(artwork) || artwork.file_url;
             }
 
-            function hideFailedPreview(artwork) {
+            function markFailedPreview(artwork) {
                 const url = previewUrl(artwork);
                 setFailedMedia(previous => previous.get(artwork.id) === url ? previous : new Map(previous).set(artwork.id, url));
             }
@@ -441,6 +440,10 @@ const { useState, useEffect, useMemo, useRef } = React;
                                             : isGlobalSearch
                                             ? `Showing ${filteredArtworks.length} loaded ${artworkNoun} for “${debouncedSearchQuery.trim()}”. Filtering loaded artworks. Use the header search for all art and artist profiles.`
                                             : `Showing ${filteredArtworks.length} ${artworkNoun} in ${GALLERY_TABS.find(tab => tab.id === activeTab)?.label || 'Discover'}`}
+                                        {failedPreviewCount > 0 && <>
+                                            <span className="sr-only">{failedPreviewCount === 1 ? '1 artwork preview could not load.' : `${failedPreviewCount} artwork previews could not load.`}</span>
+                                            <button type="button" className="gallery-retry" onClick={() => setFailedMedia(new Map())}>Retry previews</button>
+                                        </>}
                                     </div>
                                 </>}
                                 <button type="button" ref={optionsButton} className="gallery-filter-trigger"
@@ -590,12 +593,6 @@ const { useState, useEffect, useMemo, useRef } = React;
                                 <p><a className="inline-block mt-4 underline" href="/docs-protocol#collection-verification">How collection verification works</a></p>
                             </div>
                         ) : <>
-                        {failedPreviewCount > 0 && (
-                            <div className="home-protocol-section mb-4" role="status">
-                                <p>{failedPreviewCount === 1 ? '1 artwork preview could not load.' : `${failedPreviewCount} artwork previews could not load.`}</p>
-                                <button type="button" className="btn-secondary mt-4" onClick={() => setFailedMedia(new Map())}>Retry previews</button>
-                            </div>
-                        )}
                         {loadError && (
                             <div className="home-protocol-section mb-4" role="status">
                                 <p>{artworkCorpus !== null
@@ -608,7 +605,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                         )}
                         {initialLoad ? (
                             <CardGridSkeleton className="gallery-results-grid" />
-                        ) : (loadError || failedPreviewCount > 0) && filteredArtworks.length === 0 ? null
+                        ) : loadError && filteredArtworks.length === 0 ? null
                         : filteredArtworks.length === 0 ? (
                             <div className="gallery-empty-state">
                                 {(() => {
@@ -632,7 +629,6 @@ const { useState, useEffect, useMemo, useRef } = React;
                         ) : (
                             <div className="gallery-results-grid">
                                 {filteredArtworks
-                                    .filter(artwork => !window.ArtSoulArtworkCard?.isHidden?.(artwork))
                                     .map(artwork => {
                                     const SharedArtworkCard = window.ArtSoulArtworkCard?.ReactCard;
                                     if (SharedArtworkCard) {
@@ -644,7 +640,8 @@ const { useState, useEffect, useMemo, useRef } = React;
                                                 artwork={artwork}
                                                 minimal={true}
                                                 surface="gallery"
-                                                onMediaUnavailable={hideFailedPreview}
+                                                previewUnavailable={previewFailed(artwork)}
+                                                onMediaUnavailable={markFailedPreview}
                                                 href={window.ArtSoulArtworkCard.detailHref(artwork)}
                                                 actions={isGlobalSearch ? (
                                                     <span
@@ -702,7 +699,9 @@ const { useState, useEffect, useMemo, useRef } = React;
                                         )}
                                         {/* Image */}
                                         <div className="aspect-square overflow-hidden bg-black relative">
-                                            {artwork.file_url && hasSafeMedia(artwork) ? (
+                                            {previewFailed(artwork) ? (
+                                                <div className="gallery-preview-unavailable">Preview unavailable</div>
+                                            ) : artwork.file_url && hasSafeMedia(artwork) ? (
                                                 <>
                                                     {/* Video Preview */}
                                                     {(() => {
@@ -717,7 +716,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                                                             <video
                                                                 src={window.ArtSoulArtworkCard?.videoPreviewSource?.(artwork.file_url) || artwork.file_url}
                                                                 onError={event => {
-                                                                    if (!window.ArtSoulArtworkCard?.retryVideoPreview?.(event.currentTarget, artwork.file_url)) hideFailedPreview(artwork);
+                                                                    if (!window.ArtSoulArtworkCard?.retryVideoPreview?.(event.currentTarget, artwork.file_url)) markFailedPreview(artwork);
                                                                 }}
                                                                 className="w-full h-full object-contain"
                                                                 preload="metadata"
@@ -756,7 +755,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                                                             <audio
                                                                 src={artwork.file_url}
                                                                 preload="none"
-                                                                onError={() => hideFailedPreview(artwork)}
+                                                                onError={() => markFailedPreview(artwork)}
                                                                 crossOrigin="anonymous"
                                                                 onClick={(e) => e.stopPropagation()}
                                                                 onTouchStart={(e) => e.stopPropagation()}
@@ -779,7 +778,7 @@ const { useState, useEffect, useMemo, useRef } = React;
                                                     ) : (
                                                         <img
                                                             src={artwork.file_url}
-                                                            onError={() => hideFailedPreview(artwork)}
+                                                            onError={() => markFailedPreview(artwork)}
                                                             alt={window.ArtSoulSecurity?.sanitizeText(artwork.title) || 'Artwork'}
                                                             className="w-full h-full object-contain"
                                                             loading="lazy"

@@ -1347,7 +1347,7 @@
         }, extended ? 'Extended / ' + current.label : current.label);
     }
 
-    function ReactCard({ artwork = {}, href = '', onOpen = null, actions = null, onStartAuction = null, respectHidden = true, minimal = false, surface = '', onMediaUnavailable = null }) {
+    function ReactCard({ artwork = {}, href = '', onOpen = null, actions = null, onStartAuction = null, respectHidden = true, minimal = false, surface = '', onMediaUnavailable = null, previewUnavailable = false }) {
         const React = window.React;
         const h = React.createElement;
         // Only refresh the card at expiry; ordinary second ticks stay local
@@ -1377,10 +1377,16 @@
             } : undefined
         },
             h('div', { className: 'artsoul-card-preview' },
-                h(ReactMedia, { artwork, onUnavailable: () => {
-                    setMediaUnavailable(true);
-                    onMediaUnavailable?.(artwork);
-                } }),
+                previewUnavailable
+                    ? h('div', { className: 'artsoul-card-media gallery-preview-unavailable' }, 'Preview unavailable')
+                    : h(ReactMedia, { artwork, onUnavailable: () => {
+                        // The gallery owns retry state so a failed preview keeps its place and detail link.
+                        if (onMediaUnavailable && surface === 'gallery') onMediaUnavailable(artwork);
+                        else {
+                            setMediaUnavailable(true);
+                            onMediaUnavailable?.(artwork);
+                        }
+                    } }),
                 href || onOpen ? h(ReactSavedControl, { artwork }) : null
             ),
             h('div', { className: 'artsoul-card-body' },
