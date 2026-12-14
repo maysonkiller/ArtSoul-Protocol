@@ -643,3 +643,28 @@ body[data-as-season][data-as-motion="static"] :is(#as-ambient,#as-scroll-mist)::
   transition:none!important;
   will-change:auto!important;
 }
+
+/* Keep the first painted header at its normal two-row height. The seasonal
+   script fills an already sized ribbon without adding space for controls. */
+@media (max-width:1000px), (hover:none), (pointer:coarse) {
+  body[data-as-season] .site-header #navButtons .avatar-button::before,
+  [data-as-living-decor] { display:none!important; }
+  body[data-as-season] #as-header-ornament {
+    transform-origin:top;
+    transform:scaleY(.42);
+  }
+  #as-countdown-ribbon {
+    box-sizing:border-box;
+    min-height:28px;
+    gap:clamp(6px,3vw,24px);
+    padding:5px 8px 3px;
+    justify-content:center;
+    flex-wrap:wrap;
+  }
+  .as-ribbon-title { max-width:none; font-size:clamp(9px,2.4vw,11px); letter-spacing:.04em; }
+  .as-ribbon-title span, .as-ribbon-small, .as-preview-badge { display:none; }
+  .as-clock { font-size:clamp(13px,3.4vw,15px); line-height:1.15; gap:4px; }
+  .as-clock span { font-size:9px; }
+  #as-scene-button { min-height:44px; padding:8px 12px; box-shadow:none; }
+}
+body.classic #as-header-ornament .as-bulb{animation:none!important;transition:none!important}

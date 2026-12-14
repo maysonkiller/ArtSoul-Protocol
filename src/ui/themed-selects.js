@@ -271,21 +271,29 @@
             }
         });
 
+        const previousTabIndex = select.getAttribute('tabindex');
+        const previousHidden = select.getAttribute('aria-hidden');
+        const form = select.form;
         select.addEventListener('change', sync);
         // Labels and form validation can still focus/click the native field.
         // Keep their target usable without opening an invisible native picker.
-        select.addEventListener('focus', () => button.focus());
-        select.addEventListener('click', (event) => {
+        function focusButton() { button.focus(); }
+        function activateButton(event) {
             event.preventDefault();
             button.focus();
-        });
-        select.form?.addEventListener('reset', () => global.setTimeout(sync, 0));
-        document.addEventListener('artsoul-select-open', (event) => {
+        }
+        function reset() { global.setTimeout(sync, 0); }
+        function onOpen(event) {
             if (event.detail !== root) close();
-        });
-        document.addEventListener('pointerdown', (event) => {
+        }
+        function onPointer(event) {
             if (!root.contains(event.target)) close();
-        });
+        }
+        select.addEventListener('focus', focusButton);
+        select.addEventListener('click', activateButton);
+        form?.addEventListener('reset', reset);
+        document.addEventListener('artsoul-select-open', onOpen);
+        document.addEventListener('pointerdown', onPointer);
 
         const observer = new MutationObserver(() => {
             renderOptions();
@@ -299,7 +307,23 @@
         });
 
         renderOptions();
-        enhancedSelects.set(select, { root, sync, observer });
+        enhancedSelects.set(select, () => {
+            close();
+            observer.disconnect();
+            select.removeEventListener('change', sync);
+            select.removeEventListener('focus', focusButton);
+            select.removeEventListener('click', activateButton);
+            form?.removeEventListener('reset', reset);
+            document.removeEventListener('artsoul-select-open', onOpen);
+            document.removeEventListener('pointerdown', onPointer);
+            root.remove();
+            select.classList.remove('artsoul-themed-select__native');
+            for (const [name, value] of [['tabindex', previousTabIndex], ['aria-hidden', previousHidden]]) {
+                if (value === null) select.removeAttribute(name);
+                else select.setAttribute(name, value);
+            }
+            enhancedSelects.delete(select);
+        });
         // The native field remains enabled for form submission and events, but
         // only the ready custom combobox participates in focus/accessibility.
         if (document.activeElement === select) button.focus();
@@ -308,20 +332,25 @@
         select.classList.add('artsoul-themed-select__native');
     }
 
-    function scan(root = document) {
+    function scan(root = document, visit = enhanceSelect) {
         if (root instanceof global.HTMLSelectElement) {
-            enhanceSelect(root);
+            visit(root);
             return;
         }
-        root.querySelectorAll?.('select').forEach(enhanceSelect);
+        root.querySelectorAll?.('select').forEach(visit);
     }
 
     function initialize() {
         scan();
         const pageObserver = new MutationObserver((mutations) => {
+            // React owns the native select. Remove our sibling before enhancing
+            // replacements, including when a subtree moves within one batch.
+            mutations.forEach(mutation => mutation.removedNodes.forEach(node => {
+                if (node instanceof global.Element) scan(node, select => enhancedSelects.get(select)?.());
+            }));
             mutations.forEach((mutation) => {
                 mutation.addedNodes.forEach((node) => {
-                    if (node instanceof global.Element) scan(node);
+                    if (node instanceof global.Element && node.isConnected) scan(node);
                 });
             });
         });

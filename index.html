@@ -53,7 +53,7 @@
     <script src="/base-network.js?v=2" defer></script>
     <script src="/src/ui/theme-manager.js?v=1" defer></script>
     <script src="/src/ui/header-theme-toggle.js?v=1" defer></script>
-    <script defer src="/src/ui/themed-selects.js?v=3"></script>
+    <script defer src="/src/ui/themed-selects.js?v=4"></script>
     <script src="/src/ui/navigation-manager.js?v=8" defer></script>
     <script src="/modal-system.js?v=2" defer></script>
     <script src="/src/features/discovery/discovery-service.js?v=3" defer></script>
@@ -204,6 +204,22 @@
                 padding: 0.5rem 1rem;
                 min-height: 40px;
             }
+        }
+        /* Give the existing four-work carousel the first view on a phone. */
+        body:is(.classic, .future) #homeSection #homeShowcase .home-showcase-controls button { min-width: 44px; min-height: 44px; }
+        body:is(.classic, .future) #homeSection #homeShowcaseCount:disabled { opacity: 1; cursor: default; }
+        .future #homeSection #homeShowcaseCount:not(:disabled)::after { content: " Pause"; }
+        .future #homeSection #homeShowcaseCount[aria-pressed="true"]:not(:disabled)::after { content: " Resume"; }
+        @media (max-width: 1049px) {
+            body:is(.classic, .future) #homeSection { padding-top: 6px !important; }
+            body:is(.classic, .future) #homeSection .home-hero { padding-top: 0 !important; gap: 12px !important; }
+            body:is(.classic, .future) #homeSection #homeShowcase { order: -1; margin: 0 auto; width: 100%; }
+            body:is(.classic, .future) #homeSection #homeShowcase .home-showcase-shell {
+                aspect-ratio: auto !important; height: clamp(244px, min(80vw, 46svh), 370px) !important;
+                min-height: 0 !important; max-height: none; width: 100%;
+            }
+            body:is(.classic, .future) #homeSection .home-hero-copy h1 { font-size: clamp(23px, 6vw, 30px) !important; }
+            body:is(.classic, .future) #homeSection .home-hero-actions { margin-top: 8px !important; gap: 8px; }
         }
     </style>
     <script src="/avatar-dropdown.js?v=77" defer></script>

@@ -43,6 +43,7 @@ function boot(options = {}) {
         }
         replaceChildren(...children) { this.children = [...children]; }
         insertAdjacentElement(position, element) { assert.equal(position, 'afterend'); this.adjacent = element; }
+        remove() { this.isConnected = false; }
         addEventListener(type, listener) {
             const listeners = this.listeners.get(type) || [];
             listeners.push(listener);
@@ -85,6 +86,7 @@ function boot(options = {}) {
     label.textContent = 'Artwork order';
     if (options.labelled) select.labels = [label];
     const document = new Element('document');
+    document.documentElement = new Element('html');
     Object.defineProperty(document, 'activeElement', { get: () => activeElement });
     document.readyState = 'loading';
     document.createElement = tagName => new Element(tagName);
@@ -99,10 +101,11 @@ function boot(options = {}) {
         MutationObserver: class {
             constructor(callback) { this.callback = callback; observers.push(this); }
             observe(target, config) { this.target = target; this.config = config; }
+            disconnect() { this.target = null; }
         }
     });
     vm.runInContext(fs.readFileSync('src/ui/themed-selects.js', 'utf8'), context);
-    return { select, label, window, viewport, document, enhance: () => window.ArtSoulThemedSelects.enhance(select),
+    return { select, label, window, viewport, document, observers, enhance: () => window.ArtSoulThemedSelects.enhance(select),
         button: () => select.adjacent?.children[0], listbox: () => select.adjacent?.children[1],
         mutate: () => observers.filter(observer => observer.target === select).forEach(observer => observer.callback()),
         flush: () => timers.splice(0).forEach(fn => fn()), focused: () => activeElement };
@@ -113,6 +116,34 @@ function press(element, key) {
     Object.defineProperty(event, 'key', { value: key });
     element.dispatchEvent(event);
 }
+
+test('switching gallery tabs removes the detached select controls and all external subscriptions', () => {
+    const h = boot();
+    h.document.dispatchEvent(new Event('DOMContentLoaded'));
+    const page = h.observers.find(o => o.target === h.document.documentElement);
+    const listeners = (node, type) => node.listeners.get(type)?.length || 0;
+    for (let cycle = 0; cycle < 3; cycle++) {
+        const node = cycle === 1 ? new h.window.Element('section') : h.select;
+        if (node !== h.select) node.querySelectorAll = () => [h.select];
+        h.select.isConnected = true;
+        page.callback([{addedNodes:[node], removedNodes:[]}]);
+        const root = h.select.adjacent;
+        assert.ok(root.isConnected);
+        assert.equal(listeners(h.document, 'pointerdown'), 1);
+        h.button().dispatchEvent(new Event('click'));
+        assert.equal(listeners(h.window, 'scroll'), 1);
+        h.select.isConnected = false;
+        page.callback([{addedNodes:[], removedNodes:[node]}]);
+        assert.equal(root.isConnected, false);
+        assert.equal(h.observers.filter(o => o.target === h.select).length, 0);
+        for (const [owner,type] of [[h.document,'pointerdown'],[h.document,'artsoul-select-open'],
+            [h.window, 'scroll'],[h.viewport,'resize'],[h.select.form,'reset'],[h.select,'focus'],[h.select,'change']]) {
+            assert.equal(listeners(owner,type),0,type);
+        }
+        assert.equal(h.select.getAttribute('aria-hidden'),null);
+        assert.ok(!h.select.classList.contains('artsoul-themed-select__native'));
+    }
+});
 
 test('enhancement leaves one keyboard/screen-reader control without disabling the form field', () => {
     const h = boot();

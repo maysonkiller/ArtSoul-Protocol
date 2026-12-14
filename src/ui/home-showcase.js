@@ -2,8 +2,7 @@
 // response, existing artwork URL/media safety helpers and current ranking.
 // Never invent a highlighted work or issue a database/network request here.
 // Eight seconds leaves time to read a title and creator name without requiring
-// a long wait. Motion preference applies to BOTH themes, visual animation only
-// to Future. A real pause button prevents uncontrollable auto-rotation.
+// a long wait. Keep Classic and reduced motion manual.
 export const HOME_SHOWCASE_CYCLE_MS = 8000;
 
 export function shouldAutoAdvanceShowcase({ slideCount = 0, visibility = 'visible', reducedMotion = false, hovered = false, focused = false, paused = false } = {}) {
@@ -151,12 +150,11 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
             link.remove();
             if (!stage.children.length) {
                 fallback();
-            } else if (wasVisible) {
-                show(Math.min(active, stage.children.length - 1));
             } else {
-                controls.hidden = stage.children.length <= 1;
-                count.textContent = `${active + 1} / ${stage.children.length}`;
+                show(wasVisible ? Math.min(active, stage.children.length - 1) :
+                    [...stage.children].findIndex(candidate => !candidate.hidden));
             }
+            if (stage.children.length < 2) stop();
         });
         stage.appendChild(link);
     }
@@ -178,14 +176,14 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
         });
         count.textContent = `${active + 1} / ${items.length}`;
         controls.hidden = items.length <= 1;
-        count.setAttribute('aria-label', `Artwork ${active + 1} of ${items.length}. Activate to pause or resume automatic rotation.`);
+        syncPause();
     };
 
     root.dataset.state = 'ready';
     intro.hidden = true;
     stage.hidden = false;
-    show(0);
     const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const manualOnly = () => Boolean(motion?.matches) || !document.documentElement.classList.contains('future');
     // An explicit press of Resume wins over the hover/focus pause until focus
     // moves to another control. Simply focusing the carousel always pauses it.
     let explicitResume = false;
@@ -197,7 +195,7 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
     const mayAdvance = () => shouldAutoAdvanceShowcase({
         slideCount: stage.children.length,
         visibility: document.visibilityState,
-        reducedMotion: Boolean(motion?.matches),
+        reducedMotion: manualOnly(),
         hovered: fineHover && root.matches(':hover') && !explicitResume,
         focused: root.contains(document.activeElement) && !pointerFocus && !explicitResume,
         paused: userPaused || focusPaused
@@ -225,17 +223,30 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
         pause.setAttribute('aria-pressed', String(stopped));
         const current = active + 1;
         const total = stage.children.length;
-        const reduced = Boolean(motion?.matches);
+        const reduced = manualOnly();
         pause.setAttribute('aria-label', reduced
-            ? `Artwork ${current} of ${total}. Automatic rotation disabled by motion preference.`
+            ? `Artwork ${current} of ${total}. Use the arrows to change slides.`
             : `Artwork ${current} of ${total}. ${stopped ? 'Resume' : 'Pause'} automatic rotation.`);
-        pause.title = reduced ? 'Autoplay disabled by motion preference'
+        pause.title = reduced ? 'Use the arrows to change slides'
             : stopped ? 'Resume slideshow' : 'Pause slideshow';
         stage.setAttribute('aria-live', stopped || reduced ? 'polite' : 'off');
         pause.disabled = reduced;
     };
-    previous.onclick = () => { show(active - 1); restart(); };
-    next.onclick = () => { show(active + 1); restart(); };
+    show(0);
+    const navigate = direction => {
+        const restore = stage.contains(document.activeElement);
+        show(active + direction);
+        if (restore) stage.children[active].focus({preventScroll:true});
+        restart();
+    };
+    const onKey = event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || stage.children.length < 2) return;
+        if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        navigate(event.key === 'ArrowLeft' ? -1 : 1);
+    };
+    previous.onclick = () => navigate(-1);
+    next.onclick = () => navigate(1);
     pause.onclick = () => {
         // Keyboard focus can pause before click: the first click then resumes,
         // rather than toggling the already-stopped carousel back to "paused".
@@ -246,7 +257,6 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
         syncPause();
         restart();
     };
-    syncPause();
 
     const onHover = () => { if (fineHover) { explicitResume = false; stop(); } };
     const onLeave = () => { if (fineHover) { explicitResume = false; start(); } };
@@ -274,9 +284,12 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
         if (document.visibilityState === 'visible') start();
         else stop();
     };
-    const onMotion = () => { syncPause(); if (motion?.matches) stop(); else start(); };
+    const onMotion = () => { syncPause(); if (manualOnly()) stop(); else start(); };
+    const theme = window.MutationObserver ? new window.MutationObserver(onMotion) : null;
+    theme?.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     const pageHide = () => stop();
     const pageShow = () => start();
+    root.addEventListener('keydown', onKey);
     root.addEventListener('mouseenter', onHover);
     root.addEventListener('mouseleave', onLeave);
     root.addEventListener('pointerdown', onPointerDown);
@@ -291,6 +304,8 @@ export function renderHomeShowcase(slots, { unavailable = false } = {}) {
     start();
     disposePrevious = () => {
         stop();
+        theme?.disconnect();
+        root.removeEventListener('keydown', onKey);
         root.removeEventListener('mouseenter', onHover);
         root.removeEventListener('mouseleave', onLeave);
         root.removeEventListener('pointerdown', onPointerDown);

@@ -55,6 +55,8 @@ const { useState, useEffect, useMemo, useRef } = React;
             const [searchQuery, setSearchQuery] = useState('');
             const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
             const [filtersOpen, setFiltersOpen] = useState(false);
+            const [optionsOpen, setOptionsOpen] = useState(false);
+            const optionsButton = useRef(null);
             const galleryTabsRef = useRef(null);
 
             const isClassic = theme === 'classic';
@@ -426,6 +428,33 @@ const { useState, useEffect, useMemo, useRef } = React;
                                     </button>
                                 ))}
                             </div>
+                            <div className="gallery-toolbar">
+                                {!collectionOverview && <>
+                                    {/* Results Count */}
+                                    <div className="gallery-total" aria-live="polite">
+                                        {initialLoad
+                                            ? 'Loading artworks...'
+                                            : loadError
+                                            ? 'Artwork updates are temporarily unavailable.'
+                                            : isSearchPending
+                                            ? 'Filtering loaded artworks...'
+                                            : isGlobalSearch
+                                            ? `Showing ${filteredArtworks.length} loaded ${artworkNoun} for “${debouncedSearchQuery.trim()}”. Filtering loaded artworks. Use the header search for all art and artist profiles.`
+                                            : `Showing ${filteredArtworks.length} ${artworkNoun} in ${GALLERY_TABS.find(tab => tab.id === activeTab)?.label || 'Discover'}`}
+                                    </div>
+                                </>}
+                                <button type="button" ref={optionsButton} className="gallery-filter-trigger"
+                                    aria-expanded={optionsOpen} aria-controls="gallery-options"
+                                    onClick={() => setOptionsOpen(open => !open)}>
+                                    {optionsOpen ? 'Hide filters' : 'Filters'}
+                                    {(hasActiveFilters() || sortBy !== "discovery") && <span className="gallery-filter-count"> (Active)</span>}
+                                </button>
+                            </div>
+                            <div id="gallery-options" hidden={!optionsOpen} onKeyDown={event => {
+                                if (event.key !== 'Escape' || event.defaultPrevented) return;
+                                setOptionsOpen(false);
+                                optionsButton.current?.focus();
+                            }}>
                             <div className="gallery-control-grid">
                                 {/* A local gallery filter stays distinct from the complete server search. */}
                                 <div className="gallery-search-controls">
@@ -548,19 +577,8 @@ const { useState, useEffect, useMemo, useRef } = React;
                                 </div>
                             </details>
 
-                            {/* Results Count */}
-                            <div className="mt-4 text-sm opacity-70" aria-live="polite">
-                                {initialLoad
-                                    ? 'Loading artworks...'
-                                    : loadError
-                                    ? 'Artwork updates are temporarily unavailable.'
-                                    : isSearchPending
-                                    ? 'Filtering loaded artworks...'
-                                    : isGlobalSearch
-                                    ? `Showing ${filteredArtworks.length} loaded ${artworkNoun} for “${debouncedSearchQuery.trim()}”. Filtering loaded artworks. Use the header search for all art and artist profiles.`
-                                    : `Showing ${filteredArtworks.length} ${artworkNoun} in ${GALLERY_TABS.find(tab => tab.id === activeTab)?.label || 'Discover'}`}
-                            </div>
                             </>}
+                            </div>
                         </div>
 
                         {/* Gallery Grid */}

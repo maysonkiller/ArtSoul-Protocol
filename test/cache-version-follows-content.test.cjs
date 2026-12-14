@@ -23,7 +23,7 @@ const RUNTIME = {
   'src/features/discovery/public-contract-runtime.js': { version: 1, sha256: '16ace3baeafdae78' },
   'unified-styles.css': { version: 109, sha256: '43eb99f0830f225f' },
   'mobile-no-motion.css': { version: 8, sha256: 'a537e6e853a4ab94' },
-  'src/ui/themed-selects.js': { version: 3, sha256: '4bd40279cb547f54' },
+  'src/ui/themed-selects.js': { version: 4, sha256: 'ffae16db6d4039d2' },
   'src/ui/theme-manager.js': { version: 1, sha256: 'aba43648758927f8' },
   'src/ui/navigation-manager.js': { version: 8, sha256: '618e006edefcf241' },
   'src/ui/components/artwork-card.js': { version: 54, sha256: 'd42542272f9234c0' },

@@ -136,7 +136,7 @@ function renderedShowcaseHarness(mode = 'classic', reducedMotion = false) {
     return { window, document, ids, timers, durations };
 }
 
-test('rendered carousel actually changes slides every eight seconds in both Classic and Future', () => {
+test('Classic remains manual and Future advances every eight seconds until paused', () => {
     const originalWindow = globalThis.window, originalDocument = globalThis.document;
     try {
         for (const theme of ['classic', 'future']) {
@@ -146,6 +146,16 @@ test('rendered carousel actually changes slides every eight seconds in both Clas
             renderHomeShowcase([SLOT(ART(1)), SLOT(ART(2)), SLOT(ART(3))]);
             assert.equal(h.ids.homeShowcaseStage.children.length, 3);
             assert.equal(h.ids.homeShowcaseCount.textContent, '1 / 3');
+            if (theme === 'classic') {
+                assert.equal(h.timers.size, 0);
+                assert.equal(h.ids.homeShowcaseCount.disabled, true);
+                h.ids.homeShowcase.fire('keydown', { key: 'ArrowRight', preventDefault() {} });
+                assert.equal(h.ids.homeShowcaseCount.textContent, '2 / 3');
+                h.ids.homeShowcasePrev.onclick();
+                assert.equal(h.ids.homeShowcaseCount.textContent, '1 / 3');
+                assert.equal(h.timers.size, 0);
+                continue;
+            }
             assert.deepEqual(h.durations, [8000]);
             assert.equal(h.timers.size, 1);
             [...h.timers.values()][0]();
@@ -210,7 +220,7 @@ test('homepage keeps one editorial line and removes the demo slide and repeated 
 test('touch tapping Pause cannot be misread as keyboard focus Resume', () => {
     const oldW = globalThis.window, oldD = globalThis.document;
     try {
-        const h = renderedShowcaseHarness('classic', false);
+        const h = renderedShowcaseHarness('future', false);
         globalThis.window = h.window;
         globalThis.document = h.document;
         renderHomeShowcase([SLOT(ART(1)), SLOT(ART(2))]);
