@@ -131,7 +131,7 @@ test('both card renderers expose the verified frame on the card and name it on t
     }
 });
 
-test('a profile card hides when its media fails without requiring a gallery callback', () => {
+test('a failed profile preview retains the detail link and a different URL gets a fresh preview', () => {
     const { api, window } = loadDomCardRuntime();
     const states = [];
     let cursor;
@@ -146,14 +146,17 @@ test('a profile card hides when its media fails without requiring a gallery call
     };
     const render = artwork => {
         cursor = 0;
-        return api.ReactCard({ artwork, surface: 'profile' });
+        return api.ReactCard({ artwork, surface: 'profile', href: '/artwork/17' });
     };
     assert.equal(render({}), null);
     const artwork = { file_type: 'image', file_url: 'preview.png' };
     const card = render(artwork);
     const media = card.children[0].children.find(child => typeof child?.props?.onUnavailable === 'function');
     media.props.onUnavailable();
-    assert.equal(render(artwork), null);
+    const failed = render(artwork);
+    assert.equal(failed.children[0].children[0].children[0], 'Preview unavailable');
+    assert.ok(failed.children.some(child => child?.props?.href === '/artwork/17'));
+    assert.equal(typeof render({...artwork, file_url:'new.png'}).children[0].children[0].props.onUnavailable, 'function');
 });
 
 test('React card leaves nested media and action keyboard activation to the focused control', () => {
@@ -598,15 +601,20 @@ test('only a visible playing audio interrupted by its mute gesture makes one imm
     }
 });
 
-test('cards omit unsafe media and remove themselves when media loading fails', () => {
+test('cards omit unsafe media but retain the artwork and Saved control after a loading error', () => {
     const { api } = loadDomCardRuntime();
     assert.equal(api.createCardElement({ id: 'missing', title: 'Missing' }), null);
 
-    const card = api.createCardElement({ id: 'image', title: 'Image', file_url: 'image.jpg' });
+    const card = api.createCardElement({ artwork_id: '17', chain_id: 84532, title: 'Image', file_url: 'image.jpg' });
     const image = card.children[0].children[0].children[0];
     assert.equal(image.tagName, 'IMG');
+    const saved = card.children[0].children[1];
+    card.children[0].replaceChildren = () => assert.fail('Do not detach a focused Saved button');
+    card.children[0].children[0].replaceWith = next => { card.children[0].children[0] = next; };
     image.onerror();
-    assert.equal(card.removed, true);
+    assert.equal(card.removed, false);
+    assert.equal(card.children[0].children[0].textContent, 'Preview unavailable');
+    assert.ok(saved && card.children[0].children[1] === saved);
 });
 
 test('card bodies contain title, canonical Creator attribution, and status-price metadata', () => {

@@ -1035,6 +1035,10 @@
         return container;
     }
 
+    function unavailablePreview(h) {
+        return h('div', {className: 'artsoul-card-media artsoul-card-media-placeholder gallery-preview-unavailable'}, 'Preview unavailable');
+    }
+
     function createCardElement(artwork = {}, options = {}) {
         if (options.respectHidden !== false && isHidden(artwork)) return null;
         if (!hasSafeMedia(artwork)) return null;
@@ -1106,8 +1110,9 @@
         // Keep footer controls anchored to the media, not the variable-height card body.
         const preview = document.createElement('div');
         preview.className = 'artsoul-card-preview';
-        preview.appendChild(createMediaElement(artwork, () => card.remove()));
         const saved = href ? createSavedControl(artwork) : null;
+        const media = createMediaElement(artwork, () => media.replaceWith(unavailablePreview(cardElement)));
+        preview.appendChild(media);
         if (saved) preview.appendChild(saved);
         card.appendChild(preview);
         card.appendChild(body);
@@ -1364,10 +1369,9 @@
         // Only refresh the card at expiry; ordinary second ticks stay local
         // to the countdown and do not rerender media or Saved controls.
         const [, refreshAuctionState] = React.useState(0);
-        const [mediaUnavailable, setMediaUnavailable] = React.useState(false);
-        React.useEffect(() => setMediaUnavailable(false), [mediaUrl(artwork)]);
+        const [failedUrl, setFailedUrl] = React.useState(null);
         if (respectHidden !== false && isHidden(artwork)) return null;
-        if (!hasSafeMedia(artwork) || mediaUnavailable) return null;
+        if (!hasSafeMedia(artwork)) return null;
 
         const status = cardPreviewInfo(artwork);
         const summary = cardSummary(artwork);
@@ -1388,13 +1392,13 @@
             } : undefined
         },
             h('div', { className: 'artsoul-card-preview' },
-                previewUnavailable
-                    ? h('div', { className: 'artsoul-card-media gallery-preview-unavailable' }, 'Preview unavailable')
+                previewUnavailable || failedUrl === mediaUrl(artwork)
+                    ? unavailablePreview(h)
                     : h(ReactMedia, { artwork, onUnavailable: () => {
                         // The gallery owns retry state so a failed preview keeps its place and detail link.
                         if (onMediaUnavailable && surface === 'gallery') onMediaUnavailable(artwork);
                         else {
-                            setMediaUnavailable(true);
+                            setFailedUrl(mediaUrl(artwork));
                             onMediaUnavailable?.(artwork);
                         }
                     } }),
