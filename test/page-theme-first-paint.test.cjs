@@ -112,6 +112,8 @@ test('the first paint already has seasonal controls and a reserved countdown slo
     assert.doesNotMatch(js, /syncAccount\(|as-living-account-host/);
     assert.match(css, /\.site-header-actions :is\(\.site-search-button,\.artsoul-voice-button,\.notification-inbox > \.notification-toggle,\.site-theme-toggle\)/);
     assert.match(css, /@media \(min-width:1001px\) and \(hover:hover\) and \(pointer:fine\) \{\s*body\[data-as-season="newyear"\] \.site-header \.site-header-shell/);
+    assert.doesNotMatch(css, /#as-scene-button\s*\{[^}]*position:\s*fixed/, 'The seasonal control must not cover artwork cards or their controls');
+    assert.match(css, /#as-scene-panel\s*\{[^}]*max-height:[^}]*overflow-y: auto/, 'Panel contents remain reachable in landscape');
     assert.doesNotMatch(css, /\.site-header-shell\{padding-top:(?:29|38)px/);
 });
 

@@ -81,12 +81,41 @@ body[data-as-season="newyear"] .home-hero,body[data-as-season="newyear"] .home-s
 body[data-as-season="newyear"] :is(.artwork-card,.nft-card,.artcard,.card-system,.home-showcase,.profile-card){box-shadow:0 0 0 1px rgba(199,84,115,.065),0 17px 37px rgba(115,14,40,.07)}
 body[data-as-season="winter"] :is(.artwork-card,.nft-card,.artcard,.card-system,.home-showcase,.profile-card){box-shadow:0 0 0 1px rgba(163,231,249,.07),0 17px 37px rgba(83,163,211,.07)}
 /* Compact mode controller, separate from the existing Classic/Future theme toggle. */
-#as-scene-button{position:fixed;right:max(13px,env(safe-area-inset-right));bottom:calc(15px + env(safe-area-inset-bottom));z-index:720;border:1px solid rgba(207,196,209,.32);background:rgba(12,15,30,.91);color:#f1f4fa;padding:11px 14px;border-radius:50px;box-shadow:0 15px 34px rgba(0,0,0,.27),inset 0 1px 0 rgba(255,255,255,.09);font:650 12px Inter,system-ui,sans-serif;display:flex;align-items:center;gap:9px;cursor:pointer;backdrop-filter:blur(18px);max-width:calc(100vw - 24px)}
+#as-scene-button{border:1px solid rgba(207,196,209,.32);background:rgba(12,15,30,.91);color:#f1f4fa;padding:11px 14px;border-radius:50px;box-shadow:0 15px 34px rgba(0,0,0,.27),inset 0 1px 0 rgba(255,255,255,.09);font:650 12px Inter,system-ui,sans-serif;display:flex;align-items:center;gap:9px;cursor:pointer;backdrop-filter:blur(18px);max-width:calc(100vw - 24px)}
 #as-scene-button .as-mode-indicator{width:9px;height:9px;border-radius:50%;background:#8ee7fa;box-shadow:0 0 11px #8ee7fa;flex:none}
 body[data-as-season="newyear"] #as-scene-button .as-mode-indicator{background:#efb681;box-shadow:0 0 11px #e17e93}
 body[data-as-season="original"] #as-scene-button .as-mode-indicator{background:#9fa5b3;box-shadow:none}
 #as-scene-panel{display:none;position:fixed;z-index:721;right:max(13px,env(safe-area-inset-right));bottom:calc(65px + env(safe-area-inset-bottom));width:min(343px,calc(100vw - 26px));padding:17px;border-radius:22px;border:1px solid rgba(205,194,218,.3);color:#f2f2f7;background:linear-gradient(150deg,rgba(28,23,40,.98),rgba(9,14,29,.98));box-shadow:0 25px 85px rgba(0,0,0,.49),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(24px);font-family:Inter,system-ui,sans-serif}
 #as-scene-panel[data-open="true"]{display:block}
+#as-scene-button, #as-scene-panel button {
+  min-height: 44px;
+}
+#as-scene-panel .as-panel-close { min-width: 44px; }
+#as-scene-panel {
+  max-height: calc(100dvh - 80px - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 10001;
+}
+/* Keep the control below the content, including right-aligned sale terms. */
+#app:has(> main[aria-busy="true"], .artwork-loading-frame) ~ #as-scene-button {
+  display: none;
+}
+#as-scene-button {
+  position: relative;
+  inset: auto;
+  margin: 16px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) auto;
+}
+@media (max-width: 1024px) {
+  #as-scene-button {
+    margin-inline: auto;
+  }
+  #as-scene-panel {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
 .as-panel-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
 .as-panel-top h2{font-size:15px;font-weight:750;letter-spacing:.02em;margin:0;color:#f7f1e8}
 .as-panel-close{background:none!important;border:1px solid rgba(218,207,235,.2)!important;color:#d9dbe8!important;border-radius:9px;padding:5px 9px;cursor:pointer}

@@ -261,7 +261,7 @@ function seasonalPreviewOnlyPlugin() {
                 }
                 if (html.includes('artsoul-seasonal-preview.js')) return html;
                 return html.replace('</head>',
-                    '<link rel="stylesheet" href="/artsoul-seasonal-preview.css?v=92">\n</head>')
+                    '<link rel="stylesheet" href="/artsoul-seasonal-preview.css?v=93">\n</head>')
                     .replace('<div class="home-spotlight ', '<section id="as-solstice-scene" aria-label="ArtSoul New Year light installation"><div></div><canvas id="as-tree-canvas" aria-hidden="true" width="255" height="226"></canvas></section><div class="home-spotlight ')
                     .replace('</header>', rail + '</header><div id="as-countdown-ribbon" role="timer" aria-label="Countdown to New Year in Warsaw"></div>')
                     .replace(/<body\b[^>]*>(?:\s*<script>document\.body\.classList\.add\([^<]+<\/script>)?/i, body => body + '<script>(function(){var mode="newyear";try{var saved=localStorage.getItem("artsoul_seasonal_preview_mode");if(saved==="original"||saved==="winter")mode=saved}catch{}document.body.dataset.asSeason=document.documentElement.dataset.asSeason=mode})()</script>')
